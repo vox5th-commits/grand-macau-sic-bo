@@ -113,20 +113,11 @@ interface RemoteTargetState {
   plateX: number;
   plateY: number;
   plateZ: number;
-  dice: Array<{ p: THREE.Vector3; q: THREE.Quaternion; v: THREE.Vector3 }>;
-  /** Previous closing speed for die pairs (0-1, 0-2, 1-2). */
-  pairClosing: [number, number, number];
-  lastPoseAt: number;
+  dice: Array<{ p: THREE.Vector3; q: THREE.Quaternion }>;
 }
 
-const PAIRS: ReadonlyArray<[number, number]> = [
-  [0, 1],
-  [0, 2],
-  [1, 2],
-];
-const _dp = new THREE.Vector3();
-const _dv = new THREE.Vector3();
-const _nv = new THREE.Vector3();
+/** Schedule collision one-shots this far ahead so they land with the interpolated mesh (~38 ms). */
+const POSE_AUDIO_DELAY = 0.04;
 
 export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>(
   function SicBoDomeCanvas(
@@ -156,10 +147,8 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       plateY: 0,
       plateZ: 0,
       dice: INITIAL_DIE_OFFSETS.map(
-        ([x, y, z]) => ({ p: new THREE.Vector3(x, y, z), q: new THREE.Quaternion(), v: new THREE.Vector3() }),
+        ([x, y, z]) => ({ p: new THREE.Vector3(x, y, z), q: new THREE.Quaternion() }),
       ),
-      pairClosing: [0, 0, 0],
-      lastPoseAt: 0,
     });
 
     const physicsRef = useRef<SicBoPhysicsWorld | null>(null);
@@ -215,54 +204,19 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
           audio.playSettleRoll();
         }
 
-        // Collision sounds inferred from pose deltas (server keyframes at ~30 Hz): a hit is a
-        // sharp reversal of the approach velocity, not mere proximity.
-        const nowMs = performance.now();
-        const dtSec = rt.lastPoseAt > 0 ? (nowMs - rt.lastPoseAt) / 1000 : 0;
-        rt.lastPoseAt = nowMs;
-        const moving = nextPhase === 'shaking' || nextPhase === 'settling';
-        const inferHits = wasActive && moving && dtSec > 0.012 && dtSec < 0.12;
-
         for (let i = 0; i < 3; i++) {
           const d = pose.dice[i];
           const die = rt.dice[i];
-          _nv.set(d.p[0], d.p[1], d.p[2]);
-          if (inferHits) {
-            const vNew = _dp.subVectors(_nv, die.p).divideScalar(dtSec);
-            // Felt pad: falling die stops/bounces near the pad.
-            if (die.v.y < -0.9 && vNew.y > -0.15 && d.p[1] < rt.plateY + DIE_HALF + 0.14) {
-              audio.playDiceHitPlate(Math.abs(die.v.y) * 1.1);
-            }
-            // Glass wall: outward radial speed reverses near the wall.
-            const r = Math.hypot(d.p[0], d.p[2]);
-            if (r > DOME_INNER_RADIUS - DIE_SIZE * 1.15 && r > 0.001) {
-              const ux = d.p[0] / r;
-              const uz = d.p[2] / r;
-              const vrPrev = die.v.x * ux + die.v.z * uz;
-              const vrNow = vNew.x * ux + vNew.z * uz;
-              if (vrPrev > 0.8 && vrNow < 0.15) audio.playDiceHitGlass(vrPrev * 1.2);
-            }
-            die.v.copy(vNew);
-          } else {
-            die.v.set(0, 0, 0);
-          }
-          die.p.copy(_nv);
+          die.p.set(d.p[0], d.p[1], d.p[2]);
           die.q.set(d.q[0], d.q[1], d.q[2], d.q[3]);
         }
 
-        // Dice ↔ dice: closing speed collapses while the pair is in contact range.
-        for (let k = 0; k < PAIRS.length; k++) {
-          const [a, b] = PAIRS[k];
-          const A = rt.dice[a];
-          const B = rt.dice[b];
-          _dp.subVectors(B.p, A.p);
-          const dist = _dp.length();
-          _dv.subVectors(B.v, A.v);
-          const closing = dist > 1e-4 ? -_dv.dot(_dp) / dist : 0;
-          if (inferHits && dist < DIE_SIZE * 1.3 && rt.pairClosing[k] > 0.8 && closing < 0.2) {
-            audio.playDiceHitDice(rt.pairClosing[k] * 1.2);
+        // Play server/solo collision events, delayed to stay in sync with interpolation.
+        if (pose.hits && pose.hits.length > 0) {
+          const when = audio.currentTime() + POSE_AUDIO_DELAY;
+          for (const hit of pose.hits) {
+            audio.playCollision(hit.kind, hit.impact, when);
           }
-          rt.pairClosing[k] = inferHits ? closing : 0;
         }
 
         requestWakeRef.current();
@@ -747,9 +701,6 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       // 5. Local Physics Fallback World (when remoteSynced is false)
       let prevPhase: ShakerPhase = 'idle';
       const physics = new SicBoPhysicsWorld({
-        onDiceHitDice: (speed) => callbacksRef.current.audio.playDiceHitDice(speed),
-        onDiceHitPlate: (speed) => callbacksRef.current.audio.playDiceHitPlate(speed),
-        onDiceHitGlass: (speed) => callbacksRef.current.audio.playDiceHitGlass(speed),
         onSettled: (dice) => {
           callbacksRef.current.audio.stopMotor();
           callbacksRef.current.onPhaseChange('settled');
@@ -879,6 +830,11 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
           localAcc = Math.min(localAcc + frameDt, fixedStep * 8);
           while (localAcc >= fixedStep) {
             physics.step(fixedStep);
+            const hits = physics.drainCollisions();
+            if (hits.length > 0) {
+              const audio = callbacksRef.current.audio;
+              for (const hit of hits) audio.playCollision(hit.kind, hit.impact);
+            }
             localAcc -= fixedStep;
           }
 

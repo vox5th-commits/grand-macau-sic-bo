@@ -14,6 +14,8 @@
  * - Chip clicks, win chime: synthesized (no suitable samples).
  */
 
+import type { CollisionKind } from '../three/shakerPhysics';
+
 // Works under any Vite `base` (e.g. GitHub Pages /grand-macau-sic-bo/).
 const BASE = import.meta.env?.BASE_URL ?? '/';
 const u = (name: string) => `${BASE}sounds/${name}`;
@@ -42,6 +44,9 @@ const SHAKE_LOOP_MAX_GAIN = 0.55;
 /** Floor so the bed never fully drops out while the motor is nominally on. */
 const SHAKE_LOOP_MIN_GAIN = 0.06;
 
+/** Max simultaneous one-shot voices (hits + settle). The shake loop is separate. */
+const MAX_VOICES = 6;
+
 export class CasinoAudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -51,9 +56,9 @@ export class CasinoAudioEngine {
   private lastClackTime = 0;
   private lastGlassTime = 0;
   private lastPlateTime = 0;
-  private lastAnyHitTime = 0;
   private lastSettleTime = 0;
   private loopIdx = -1;
+  private activeVoices = 0;
 
   private motorWanted = false;
   private shakeIntensity = 1;
@@ -178,15 +183,28 @@ export class CasinoAudioEngine {
     return avail[Math.floor(Math.random() * avail.length)];
   }
 
+  /** AudioContext currentTime, or 0 if the context is not running. */
+  public currentTime(): number {
+    return this.ctx?.currentTime ?? 0;
+  }
+
+  public playCollision(kind: CollisionKind, impact: number, when?: number): void {
+    if (kind === 'die-die') this.playDiceHitDice(impact, when);
+    else if (kind === 'die-plate') this.playDiceHitPlate(impact, when);
+    else this.playDiceHitGlass(impact, when);
+  }
+
   private playOneShot(
     ctx: AudioContext,
     buffer: AudioBuffer,
     gainVal: number,
     rate: number,
     filter?: { type: BiquadFilterType; frequency: number },
+    when?: number,
   ): void {
     if (!this.master) return;
-    const now = ctx.currentTime;
+    if (this.activeVoices >= MAX_VOICES) return;
+    const t = when ?? ctx.currentTime;
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.playbackRate.value = rate;
@@ -202,75 +220,91 @@ export class CasinoAudioEngine {
       src.connect(gain);
     }
     gain.connect(this.master);
-    src.start(now);
-  }
-
-  /** Global cap so a burst of detected contacts never turns into a buzz. */
-  private passGlobalThrottle(now: number): boolean {
-    if (now - this.lastAnyHitTime < 0.018) return false;
-    this.lastAnyHitTime = now;
-    return true;
+    this.activeVoices += 1;
+    src.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+    };
+    src.start(t);
   }
 
   /** Ivory-on-ivory clack (dice↔dice). impactSpeed in world units/s. */
-  public playDiceHitDice(impactSpeed: number): void {
+  public playDiceHitDice(impactSpeed: number, when?: number): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     void this.ensureDecoded(ctx);
-    const now = ctx.currentTime;
-    if (impactSpeed < 0.6 || now - this.lastClackTime < 0.035) return;
+    const t = when ?? ctx.currentTime;
+    if (impactSpeed < 0.55) return;
+    if (t - this.lastClackTime < 0.012) return;
+    if (this.activeVoices >= MAX_VOICES) return;
     const buf = this.pick(DICE_HIT_KEYS);
-    if (!buf || !this.passGlobalThrottle(now)) return;
-    this.lastClackTime = now;
+    if (!buf) return;
+    this.lastClackTime = t;
     const g = Math.min(0.6, Math.max(0.06, (impactSpeed - 0.4) / 7));
-    this.playOneShot(ctx, buf, g, 0.92 + Math.random() * 0.2);
+    const rate = 0.88 + Math.min(0.18, impactSpeed / 40) + Math.random() * 0.12;
+    this.playOneShot(ctx, buf, g, rate, undefined, t);
   }
 
   /** Die landing on the felt shaker pad. */
-  public playDiceHitPlate(impactSpeed: number): void {
+  public playDiceHitPlate(impactSpeed: number, when?: number): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     void this.ensureDecoded(ctx);
-    const now = ctx.currentTime;
-    if (impactSpeed < 0.7 || now - this.lastPlateTime < 0.04) return;
+    const t = when ?? ctx.currentTime;
+    if (impactSpeed < 0.65) return;
+    if (t - this.lastPlateTime < 0.012) return;
+    if (this.activeVoices >= MAX_VOICES) return;
     const buf = this.pick(PLATE_THUD_KEYS);
-    if (!buf || !this.passGlobalThrottle(now)) return;
-    this.lastPlateTime = now;
+    if (!buf) return;
+    this.lastPlateTime = t;
     const g = Math.min(0.55, Math.max(0.05, (impactSpeed - 0.5) / 8));
-    this.playOneShot(ctx, buf, g, 0.9 + Math.random() * 0.22, { type: 'lowpass', frequency: 4200 });
+    const rate = 0.86 + Math.min(0.2, impactSpeed / 35) + Math.random() * 0.12;
+    this.playOneShot(ctx, buf, g, rate, { type: 'lowpass', frequency: 4200 }, t);
   }
 
-  /** Die ticking off the glass dome wall (synthesized: no clean glass sample in the source pack). */
-  public playDiceHitGlass(impactSpeed: number): void {
+  /**
+   * Soft glass glance. Real contacts only (server-filtered); kept quieter than pad/dice
+   * so a grazing bounce against the dome is a muted tick, not a bright ping.
+   */
+  public playDiceHitGlass(impactSpeed: number, when?: number): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.master) return;
-    const now = ctx.currentTime;
-    if (impactSpeed < 0.8 || now - this.lastGlassTime < 0.05) return;
-    if (!this.passGlobalThrottle(now)) return;
-    this.lastGlassTime = now;
+    const t = when ?? ctx.currentTime;
+    if (impactSpeed < 1.6) return;
+    if (t - this.lastGlassTime < 0.012) return;
+    if (this.activeVoices >= MAX_VOICES) return;
+    this.lastGlassTime = t;
+    this.activeVoices += 1;
 
-    const g = Math.min(0.16, Math.max(0.02, (impactSpeed - 0.6) / 30));
-    const j = 0.92 + Math.random() * 0.16;
+    // 2.0 → ~0.014, 5 → ~0.038, hard slam capped at 0.07 — much softer than the old 0.16 ping.
+    const g = Math.min(0.07, Math.max(0.01, (impactSpeed - 1.6) / 90));
+    const j = 0.94 + Math.random() * 0.1;
+    const base = 2100 - Math.min(350, impactSpeed * 22);
     const osc = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
-    const hp = ctx.createBiquadFilter();
+    const g2 = ctx.createGain();
+    const lp = ctx.createBiquadFilter();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc2.type = 'sine';
-    osc.frequency.setValueAtTime(3300 * j, now);
-    osc2.frequency.setValueAtTime(5150 * j, now);
-    hp.type = 'highpass';
-    hp.frequency.value = 1500;
-    gain.gain.setValueAtTime(g, now);
-    gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.07);
-    osc.connect(hp);
-    osc2.connect(hp);
-    hp.connect(gain);
+    osc2.type = 'triangle';
+    osc.frequency.setValueAtTime(base * j, t);
+    osc2.frequency.setValueAtTime(base * 1.55 * j, t);
+    g2.gain.value = 0.22;
+    lp.type = 'lowpass';
+    lp.frequency.value = 2800;
+    gain.gain.setValueAtTime(g, t);
+    gain.gain.exponentialRampToValueAtTime(0.0005, t + 0.05);
+    osc.connect(lp);
+    osc2.connect(g2);
+    g2.connect(lp);
+    lp.connect(gain);
     gain.connect(this.master);
-    osc.start(now);
-    osc2.start(now);
-    osc.stop(now + 0.08);
-    osc2.stop(now + 0.08);
+    osc.start(t);
+    osc2.start(t);
+    osc.stop(t + 0.06);
+    osc2.stop(t + 0.06);
+    osc.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+    };
   }
 
   /** One short roll when the dice come to rest (call once per round). */
