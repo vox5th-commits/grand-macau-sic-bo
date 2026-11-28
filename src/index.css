@@ -56,17 +56,30 @@
   padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
 }
 
+/* Portrait betting tab: no compact dome preview — the table uses the full stage. */
+@media (orientation: portrait) {
+  .stage-dome-hidden-portrait {
+    display: none !important;
+  }
+}
+
 /* Landscape phones: dome on the left, betting grid on the right */
 @media (orientation: landscape) and (max-height: 520px) {
   .stage-stack {
     flex-direction: row;
   }
-  .stage-dome-compact {
+  .stage-dome-compact,
+  .stage-dome-hidden-portrait {
+    display: block !important;
     height: auto !important;
     min-height: 0 !important;
     max-height: none !important;
     width: 40%;
     flex: 1 1 40%;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    position: relative !important;
+    inset: auto !important;
   }
   .stage-table-panel {
     position: relative !important;

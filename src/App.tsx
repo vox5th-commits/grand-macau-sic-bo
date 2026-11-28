@@ -31,7 +31,21 @@ import { useSicBoMultiplayer } from './hooks/useSicBoMultiplayer';
 import { useSicBoSolo } from './hooks/useSicBoSolo';
 import type { ShakerPhase } from './three/shakerPhysics';
 
+
 type ActiveView = 'shaker' | 'table';
+
+/** True on short landscape phones where the betting tab keeps a side-by-side dome. */
+function useLandscapeBettingSplit(): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(orientation: landscape) and (max-height: 520px)');
+    const apply = () => setOn(mq.matches);
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, []);
+  return on;
+}
 
 const INITIAL_BANKROLL = 10000;
 
@@ -40,6 +54,8 @@ export default function App() {
   const audio = useMemo(() => new CasinoAudioEngine(), []);
 
   const [activeView, setActiveView] = useState<ActiveView>('shaker');
+  const landscapeSplit = useLandscapeBettingSplit();
+  const canvasSuspended = activeView === 'table' && !landscapeSplit;
   const [selectedChip, setSelectedChip] = useState<ChipValue>(100);
   const [isHoldingShake, setIsHoldingShake] = useState<boolean>(false);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('table');
@@ -362,7 +378,7 @@ export default function App() {
               }}
               aria-label="잔액 초기화"
               title="잔액 $10,000으로 초기화"
-              className="p-2 rounded border border-white/15 bg-[#0d2219] text-[#d5e0da] hover:text-white hover:border-[#d4af37]/50 disabled:opacity-40 transition-colors"
+              className="min-h-10 min-w-10 inline-flex items-center justify-center rounded border border-white/15 bg-[#0d2219] text-[#d5e0da] hover:text-white hover:border-[#d4af37]/50 disabled:opacity-40 transition-colors"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
@@ -371,7 +387,7 @@ export default function App() {
             type="button"
             onClick={toggleMute}
             aria-label={muted ? 'Unmute sound' : 'Mute sound'}
-            className="p-2 rounded border border-white/15 bg-[#0d2219] text-[#d5e0da] hover:text-white hover:border-[#d4af37]/50 transition-colors"
+            className="min-h-10 min-w-10 inline-flex items-center justify-center rounded border border-white/15 bg-[#0d2219] text-[#d5e0da] hover:text-white hover:border-[#d4af37]/50 transition-colors"
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
@@ -380,7 +396,7 @@ export default function App() {
             type="button"
             onClick={() => setRulesOpen(true)}
             aria-label="Open Sic Bo rules and payouts"
-            className="p-2 rounded border border-white/15 bg-[#0d2219] text-[#d5e0da] hover:text-white hover:border-[#d4af37]/50 transition-colors"
+            className="min-h-10 min-w-10 inline-flex items-center justify-center rounded border border-white/15 bg-[#0d2219] text-[#d5e0da] hover:text-white hover:border-[#d4af37]/50 transition-colors"
           >
             <HelpCircle className="w-4 h-4" />
           </button>
@@ -405,14 +421,14 @@ export default function App() {
       {/* SCREEN MODE SWITCHER (SEPARATE SHAKER & BETTING TABLE VIEWS) */}
       <nav
         aria-label="Game Views"
-        className="shrink-0 px-2 sm:px-3 py-1 sm:py-1.5 bg-[#05100b] border-b border-[#d4af37]/20 flex items-center justify-center gap-2 safe-x"
+        className="shrink-0 px-2 sm:px-3 py-0.5 sm:py-1.5 bg-[#05100b] border-b border-[#d4af37]/20 flex items-center justify-center gap-2 safe-x"
       >
         <div className="w-full max-w-[460px] grid grid-cols-2 gap-1 p-0.5 sm:p-1 rounded-lg bg-[#091c15] border border-[#d4af37]/25">
           <button
             type="button"
             data-testid="tab-shaker"
             onClick={() => setActiveView('shaker')}
-            className={`min-h-9 sm:min-h-[38px] flex items-center justify-center gap-1.5 sm:gap-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+            className={`min-h-10 sm:min-h-[40px] flex items-center justify-center gap-1.5 sm:gap-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
               activeView === 'shaker'
                 ? 'bg-[#d4af37] text-[#08120e] shadow-sm'
                 : 'text-[#c3d1ca] hover:text-white hover:bg-white/5'
@@ -427,7 +443,7 @@ export default function App() {
             data-testid="tab-betting"
             disabled={isRolling}
             onClick={() => setActiveView('table')}
-            className={`min-h-9 sm:min-h-[38px] flex items-center justify-center gap-1.5 sm:gap-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap disabled:opacity-50 ${
+            className={`min-h-10 sm:min-h-[40px] flex items-center justify-center gap-1.5 sm:gap-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap disabled:opacity-50 ${
               activeView === 'table'
                 ? 'bg-[#d4af37] text-[#08120e] shadow-sm'
                 : 'text-[#c3d1ca] hover:text-white hover:bg-white/5'
@@ -453,14 +469,15 @@ export default function App() {
 
       {/* MAIN WORKSPACE: 3D SHAKER KEPT MOUNTED + SEPARATE BETTING TABLE OVERLAY */}
       <div className="stage-stack relative flex-1 min-h-0 flex flex-col overflow-hidden">
-        {/* VIEW 1: 3D dome stays mounted. Full-size in shaker view; compact strip
-            above the betting grid on phones so the table does not hide the dice. */}
+        {/* VIEW 1: 3D dome stays mounted. Full-size in shaker view. Hidden on the
+            portrait betting tab (landscape phones keep a side-by-side preview). */}
         <main
-          aria-hidden={activeView !== 'shaker'}
+          aria-hidden={activeView !== 'shaker' && !landscapeSplit}
+          data-testid="stage-dome"
           className={
             activeView === 'shaker'
               ? 'relative flex-1 min-h-0 w-full overflow-hidden'
-              : 'stage-dome-compact relative w-full overflow-hidden h-[22vh] min-h-[128px] max-h-[188px] md:absolute md:inset-0 md:h-auto md:min-h-0 md:max-h-none md:opacity-0 md:pointer-events-none'
+              : 'stage-dome-compact stage-dome-hidden-portrait relative w-full overflow-hidden md:absolute md:inset-0 md:h-auto md:min-h-0 md:max-h-none md:opacity-0 md:pointer-events-none'
           }
         >
           <SicBoDomeCanvas
@@ -468,6 +485,7 @@ export default function App() {
             cameraPreset={cameraPreset}
             coverMode={coverMode}
             remoteSynced
+            suspended={canvasSuspended}
             audio={audio}
             onPhaseChange={() => {}}
             onSettled={() => {}}
@@ -666,7 +684,34 @@ export default function App() {
             aria-label="Dedicated Sic Bo Betting Table"
             className="stage-table-panel relative flex-1 min-h-0 z-20 flex flex-col bg-[#06150f] md:absolute md:inset-0"
           >
-            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden casino-scroll px-1.5 sm:px-5 pt-1 sm:pt-2.5 pb-1.5 sm:pb-3">
+            {lastSettlement && (
+              <div
+                data-testid="bet-tab-last-result"
+                className="shrink-0 flex items-center justify-center gap-1.5 px-2 py-0.5 border-b border-[#d4af37]/25 bg-[#07140f] safe-x"
+              >
+                <MiniDieFaceSvg value={lastSettlement.dice[0]} size={16} />
+                <MiniDieFaceSvg value={lastSettlement.dice[1]} size={16} />
+                <MiniDieFaceSvg value={lastSettlement.dice[2]} size={16} />
+                <span className="font-mono-num text-xs font-bold text-[#f5f0e6]">
+                  {lastSettlement.total}
+                </span>
+                <span className="text-[10px] font-bold tracking-wide text-[#f5d061]">
+                  {lastSettlement.classification}
+                </span>
+                {mySettlementPayout && (
+                  <span
+                    className={`font-mono-num text-[10px] font-semibold ${
+                      mySettlementPayout.totalReturn > 0 ? 'text-[#4ade80]' : 'text-[#9cb0a6]'
+                    }`}
+                  >
+                    {mySettlementPayout.totalReturn > 0
+                      ? `+$${mySettlementPayout.totalReturn.toLocaleString()}`
+                      : '미당첨'}
+                  </span>
+                )}
+              </div>
+            )}
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden casino-scroll px-1.5 sm:px-5 pt-0.5 sm:pt-2.5 pb-1 sm:pb-3">
               <SicBoBettingTable
                 bets={bets}
                 otherSeatBets={otherSeatBets}
@@ -678,7 +723,7 @@ export default function App() {
             </div>
 
             {/* Pinned Mobile-Optimized Chip Rack & Actions */}
-            <div className="shrink-0 border-t border-[#d4af37]/35 bg-[#071710] px-1.5 sm:px-3 py-1.5 sm:py-2.5 space-y-1.5 sm:space-y-2 safe-x safe-b">
+            <div className="shrink-0 border-t border-[#d4af37]/35 bg-[#071710] px-1.5 sm:px-3 py-1 sm:py-2.5 space-y-1 sm:space-y-2 safe-x safe-b">
               <div className="max-w-[960px] mx-auto flex items-center gap-1 sm:gap-2">
                 {/* Chips */}
                 <div

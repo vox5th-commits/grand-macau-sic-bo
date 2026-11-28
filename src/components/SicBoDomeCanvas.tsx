@@ -44,6 +44,8 @@ interface SicBoDomeCanvasProps {
   cameraPreset: CameraPreset;
   coverMode: boolean;
   remoteSynced?: boolean;
+  /** Skip the WebGL rAF loop while the canvas is hidden (portrait betting tab). */
+  suspended?: boolean;
   audio: CasinoAudioEngine;
   onPhaseChange: (phase: ShakerPhase) => void;
   onSettled: (dice: DiceRoll) => void;
@@ -140,7 +142,7 @@ const _nv = new THREE.Vector3();
 
 export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>(
   function SicBoDomeCanvas(
-    { cameraPreset, coverMode, remoteSynced = false, audio, onPhaseChange, onSettled, onDiceLivePreview },
+    { cameraPreset, coverMode, remoteSynced = false, suspended = false, audio, onPhaseChange, onSettled, onDiceLivePreview },
     ref,
   ) {
     const mountRef = useRef<HTMLDivElement | null>(null);
@@ -159,6 +161,9 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
     const remoteSyncedRef = useRef(remoteSynced);
     remoteSyncedRef.current = remoteSynced;
 
+    const suspendedRef = useRef(suspended);
+    suspendedRef.current = suspended;
+
     const remoteTargetRef = useRef<RemoteTargetState>({
       active: false,
       phase: 'idle',
@@ -174,6 +179,9 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
 
     const physicsRef = useRef<SicBoPhysicsWorld | null>(null);
     const requestWakeRef = useRef<() => void>(() => {});
+    useEffect(() => {
+      if (!suspended) requestWakeRef.current();
+    }, [suspended]);
     const cameraPresetTargetRef = useRef<{
       active: boolean;
       preset: CameraPreset;
@@ -921,6 +929,10 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
 
       const stepFrame = () => {
         if (disposed) return;
+        if (suspendedRef.current) {
+          loopRunning = false;
+          return;
+        }
         const now = performance.now();
         const frameDt = Math.min((now - lastTime) / 1000, 0.25);
         lastTime = now;
@@ -1014,7 +1026,7 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       };
 
       const wakeLoop = () => {
-        if (disposed || loopRunning) return;
+        if (disposed || loopRunning || suspendedRef.current) return;
         loopRunning = true;
         lastTime = performance.now();
         if (isSoftwareGl) {

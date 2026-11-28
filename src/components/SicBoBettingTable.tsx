@@ -76,7 +76,7 @@ export function SicBoBettingTable({
   };
 
   return (
-    <div className="w-full max-w-[960px] mx-auto space-y-1.5 sm:space-y-2.5 pb-1">
+    <div className="w-full max-w-[960px] mx-auto space-y-1 sm:space-y-2.5 pb-0.5">
       {/* SECTION 1: BIG / SMALL / ODD / EVEN — 4-up on phones to save a row */}
       <div className="grid grid-cols-4 sm:grid-cols-2 gap-1 sm:gap-2">
         <button
