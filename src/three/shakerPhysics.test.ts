@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DIE_HALF, DIE_SIZE, DOME_INNER_RADIUS, QUICK_SHAKE_DURATION, SETTLE_TIMEOUT, SicBoPhysicsWorld, resolveRestLayout } from './shakerPhysics';
+import { COLLISION_COOLDOWN, COLLISION_IMPACT_THRESHOLD, DIE_HALF, DIE_SIZE, DOME_INNER_RADIUS, QUICK_SHAKE_DURATION, SETTLE_TIMEOUT, SicBoPhysicsWorld, resolveRestLayout, type CollisionKind } from './shakerPhysics';
 import { readDiceTopFace } from '../game/diceOrientation';
 import type { DiceRoll } from '../game/sicboRules';
 
@@ -136,4 +136,51 @@ test('quick roll shakes then slams and settles in about 7 seconds', () => {
     assert.ok(t <= QUICK_SHAKE_DURATION + SETTLE_TIMEOUT + 0.6, `round ${round} took ${t.toFixed(2)} s`);
     assertFlatAndConsistent(world, faces!);
   }
+});
+
+test('collision events are thresholded, cooldown-filtered, and drainable', () => {
+  const kinds: CollisionKind[] = ['die-die', 'die-plate', 'die-glass'];
+  const collected: Array<{ t: number; kind: CollisionKind; die: number; other?: number; impact: number }> = [];
+  const last: Record<CollisionKind, number[]> = {
+    'die-die': [-Infinity, -Infinity, -Infinity],
+    'die-plate': [-Infinity, -Infinity, -Infinity],
+    'die-glass': [-Infinity, -Infinity, -Infinity],
+  };
+
+  let faces: DiceRoll | null = null;
+  const world = new SicBoPhysicsWorld({ onSettled: (f) => (faces = f) });
+  world.startShake();
+  let t = 0;
+  while (!faces && t < QUICK_SHAKE_DURATION + SETTLE_TIMEOUT + 1) {
+    world.step(DT);
+    t += DT;
+    for (const ev of world.drainCollisions()) {
+      assert.ok(kinds.includes(ev.kind), `unexpected kind ${ev.kind}`);
+      assert.ok(ev.die >= 0 && ev.die <= 2);
+      assert.ok(ev.impact + 1e-9 >= COLLISION_IMPACT_THRESHOLD[ev.kind], `${ev.kind} impact ${ev.impact} below threshold`);
+      // Events are timestamped at substep resolution; we only observe them at 1/60 drain points,
+      // so allow one frame of slack when checking the cooldown.
+      const slack = COLLISION_COOLDOWN - DT - 1e-6;
+      assert.ok(t - last[ev.kind][ev.die] >= slack, `${ev.kind} die ${ev.die} cooldown violated (dt=${(t - last[ev.kind][ev.die]).toFixed(4)})`);
+      last[ev.kind][ev.die] = t;
+      if (ev.kind === 'die-die') {
+        assert.ok(ev.other != null && ev.other !== ev.die);
+        assert.ok(t - last[ev.kind][ev.other!] >= slack, `${ev.kind} other ${ev.other} cooldown violated`);
+        last[ev.kind][ev.other!] = t;
+      } else {
+        assert.equal(ev.other, undefined);
+      }
+      collected.push({ t, ...ev });
+    }
+  }
+
+  assert.ok(faces, 'round never settled');
+  const glass = collected.filter((e) => e.kind === 'die-glass');
+  const plate = collected.filter((e) => e.kind === 'die-plate');
+  const dice = collected.filter((e) => e.kind === 'die-die');
+  assert.ok(plate.length > 0, 'expected some die-plate events');
+  assert.ok(dice.length > 0, 'expected some die-die events');
+  // Glass contacts are real but should stay far below the raw per-corner/substep chatter (~80+).
+  assert.ok(glass.length < 50, `glass events too chatty: ${glass.length}`);
+  assert.deepEqual(world.drainCollisions(), []);
 });

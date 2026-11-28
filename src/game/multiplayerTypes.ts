@@ -1,5 +1,7 @@
 import type { DiceRoll } from './sicboRules';
-import type { ShakerPhase } from '../three/shakerPhysics';
+import type { CollisionEvent, ShakerPhase } from '../three/shakerPhysics';
+
+export type { CollisionEvent };
 
 export const MAX_SEATS = 8;
 
@@ -24,6 +26,8 @@ export interface PhysicsPoseSnapshot {
   plateY: number;
   plateZ?: number;
   dice: [DieTransform, DieTransform, DieTransform];
+  /** Filtered collision events since the previous pose (30 Hz multi / same path in solo). */
+  hits?: CollisionEvent[];
 }
 
 export interface SeatSnapshot {

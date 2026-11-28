@@ -7,6 +7,7 @@ import {
 import {
   MAX_SEATS,
   SEAT_COLORS,
+  type CollisionEvent,
   type PhysicsPoseSnapshot,
   type RollHistoryEntry,
   type RoomSnapshot,
@@ -52,6 +53,7 @@ export class SicBoRoom {
 
   private simTimer: ReturnType<typeof setInterval> | null = null;
   private tickCounter = 0;
+  private lateHits: CollisionEvent[] | undefined;
 
   constructor(roomId: string, broadcaster: RoomBroadcaster) {
     this.roomId = roomId;
@@ -445,7 +447,7 @@ export class SicBoRoom {
         this.broadcaster.broadcast({
           type: 'physics:pose',
           phase: this.phase,
-          pose: this.getPhysicsPose(),
+          pose: this.getPhysicsPose(true),
         });
       }
     }, 1000 / 120);
@@ -462,6 +464,7 @@ export class SicBoRoom {
     this.stopPhysicsLoop();
     this.phase = 'settled';
     this.activeShakerSeat = null;
+    this.lateHits = this.physics.drainCollisions();
 
     const baseEval = evaluateRound(dice, {});
     const seatPayouts: SeatPayoutSummary[] = [];
@@ -510,9 +513,10 @@ export class SicBoRoom {
       type: 'round:settled',
       room: this.getSnapshot(),
     });
+    this.lateHits = undefined;
   }
 
-  private getPhysicsPose(): PhysicsPoseSnapshot {
+  private getPhysicsPose(drainHits = false): PhysicsPoseSnapshot {
     const d = this.physics.diceBodies.map((b) => ({
       p: [
         Math.round(b.position.x * 1000) / 1000,
@@ -527,11 +531,19 @@ export class SicBoRoom {
       ] as [number, number, number, number],
     })) as PhysicsPoseSnapshot['dice'];
 
+    let hits: CollisionEvent[] | undefined;
+    if (drainHits) {
+      hits = this.physics.drainCollisions();
+    } else if (this.lateHits && this.lateHits.length > 0) {
+      hits = this.lateHits;
+    }
+
     return {
       plateX: Math.round(this.physics.plateX * 1000) / 1000,
       plateY: Math.round(this.physics.plateY * 1000) / 1000,
       plateZ: Math.round(this.physics.plateZ * 1000) / 1000,
       dice: d,
+      ...(hits && hits.length > 0 ? { hits } : {}),
     };
   }
 

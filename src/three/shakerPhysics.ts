@@ -23,6 +23,29 @@ export const INITIAL_DIE_OFFSETS: ReadonlyArray<[number, number, number]> = [
 
 export type ShakerPhase = 'idle' | 'shaking' | 'settling' | 'settled';
 
+export type CollisionKind = 'die-die' | 'die-plate' | 'die-glass';
+
+/** A filtered contact the client can play as a one-shot, in sim order. */
+export interface CollisionEvent {
+  kind: CollisionKind;
+  /** Impact velocity along the contact normal (world units / s). */
+  impact: number;
+  /** Die index 0..2 that participated (the lower index for die-die). */
+  die: number;
+  /** The other die index, only for die-die. */
+  other?: number;
+}
+
+/** Minimum impact (along the normal) before a contact is emitted as an audible event. */
+export const COLLISION_IMPACT_THRESHOLD: Record<CollisionKind, number> = {
+  'die-die': 0.7,
+  'die-plate': 0.85,
+  'die-glass': 2.0,
+};
+
+/** Per-die, per-kind cooldown so a single bounce is not sampled every substep. */
+export const COLLISION_COOLDOWN = 0.07;
+
 export interface PhysicsCallbacks {
   onDiceHitDice?: (speed: number) => void;
   onDiceHitPlate?: (speed: number) => void;
@@ -196,6 +219,13 @@ export class SicBoPhysicsWorld {
   private slamBoost = 0;
   /** True when the most recent settle was forced by SETTLE_TIMEOUT rather than rest. */
   public lastSettleWasTimeout = false;
+  private simTime = 0;
+  private pendingCollisions: CollisionEvent[] = [];
+  private lastCollisionAt: Record<CollisionKind, [number, number, number]> = {
+    'die-die': [-Infinity, -Infinity, -Infinity],
+    'die-plate': [-Infinity, -Infinity, -Infinity],
+    'die-glass': [-Infinity, -Infinity, -Infinity],
+  };
   private readonly plateContact: CANNON.ContactMaterial;
   private readonly diceContact: CANNON.ContactMaterial;
   private static readonly PLATE_RESTITUTION = 0.28;
@@ -278,9 +308,15 @@ export class SicBoPhysicsWorld {
       body.addEventListener('collide', (event: { body: CANNON.Body; contact: CANNON.ContactEquation }) => {
         const impact = Math.abs(event.contact.getImpactVelocityAlongNormal());
         if (event.body === this.plateBody) {
-          this.callbacks.onDiceHitPlate?.(impact);
+          if (this.tryEmitCollision('die-plate', i, impact)) {
+            this.callbacks.onDiceHitPlate?.(impact);
+          }
         } else {
-          this.callbacks.onDiceHitDice?.(impact);
+          const j = this.diceBodies.indexOf(event.body);
+          // Emit once per pair (this listener is the lower index).
+          if (j > i && this.tryEmitCollision('die-die', i, impact, j)) {
+            this.callbacks.onDiceHitDice?.(impact);
+          }
         }
       });
 
@@ -374,6 +410,13 @@ export class SicBoPhysicsWorld {
     this.pendingReleaseKick = false;
     this.slamBoost = 0;
     this.lastSettleWasTimeout = false;
+    this.simTime = 0;
+    this.pendingCollisions = [];
+    this.lastCollisionAt = {
+      'die-die': [-Infinity, -Infinity, -Infinity],
+      'die-plate': [-Infinity, -Infinity, -Infinity],
+      'die-glass': [-Infinity, -Infinity, -Infinity],
+    };
     this.plateContact.restitution = SicBoPhysicsWorld.PLATE_RESTITUTION;
     this.diceContact.restitution = SicBoPhysicsWorld.DICE_RESTITUTION;
     this.setDiceDamping(SicBoPhysicsWorld.NORMAL_LIN_DAMP, SicBoPhysicsWorld.NORMAL_ANG_DAMP);
@@ -539,7 +582,40 @@ export class SicBoPhysicsWorld {
     }
   }
 
+  private tryEmitCollision(
+    kind: CollisionKind,
+    die: number,
+    impact: number,
+    other?: number,
+  ): boolean {
+    if (die < 0 || die > 2) return false;
+    if (impact < COLLISION_IMPACT_THRESHOLD[kind]) return false;
+    const t = this.simTime;
+    if (t - this.lastCollisionAt[kind][die] < COLLISION_COOLDOWN) return false;
+    if (other != null && other >= 0 && other <= 2 && t - this.lastCollisionAt[kind][other] < COLLISION_COOLDOWN) {
+      return false;
+    }
+    this.lastCollisionAt[kind][die] = t;
+    if (other != null && other >= 0 && other <= 2) this.lastCollisionAt[kind][other] = t;
+    const ev: CollisionEvent = {
+      kind,
+      impact: Math.round(impact * 100) / 100,
+      die,
+    };
+    if (other != null) ev.other = other;
+    this.pendingCollisions.push(ev);
+    return true;
+  }
+
+  /** Drain collision events accumulated since the last call (used by the 30 Hz pose broadcast). */
+  public drainCollisions(): CollisionEvent[] {
+    const out = this.pendingCollisions;
+    this.pendingCollisions = [];
+    return out;
+  }
+
   private stepSubstep(subDt: number): void {
+    this.simTime += subDt;
     if (this.phase === 'shaking') {
       this.shakeElapsed += subDt;
       const t = this.shakeElapsed;
@@ -625,11 +701,11 @@ export class SicBoPhysicsWorld {
 
     // Enforce exact analytical concave glass dome & floor safety containment
     for (let i = 0; i < this.diceBodies.length; i++) {
-      this.constrainDieInsideDome(this.diceBodies[i]);
+      this.constrainDieInsideDome(this.diceBodies[i], i);
     }
   }
 
-  private constrainDieInsideDome(body: CANNON.Body): void {
+  private constrainDieInsideDome(body: CANNON.Body, dieIndex: number): void {
     const q = body.quaternion;
     const pos = body.position;
     const vel = body.velocity;
@@ -748,7 +824,9 @@ export class SicBoPhysicsWorld {
             ang.z += (rx * jty - ry * jtx) * this.invInertia;
           }
 
-          this.callbacks.onDiceHitGlass?.(-vn);
+          if (this.tryEmitCollision('die-glass', dieIndex, -vn)) {
+            this.callbacks.onDiceHitGlass?.(-vn);
+          }
         }
       }
     }
