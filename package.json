@@ -10,7 +10,12 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/game/sicboRules.test.ts src/server/sicboRoom.test.ts src/three/shakerPhysics.test.ts"
+    "test": "tsx --test src/game/sicboRules.test.ts src/server/sicboRoom.test.ts src/three/shakerPhysics.test.ts src/game/soloSession.test.ts",
+    "assets:pack": "node scripts/assets.mjs pack",
+    "assets:restore": "node scripts/assets.mjs restore",
+    "build:solo": "node scripts/assets.mjs restore && vite build --mode solo",
+    "build:solo:box": "node scripts/assets.mjs restore && SOLO_BASE=/solo/ SOLO_OUT_DIR=dist/solo vite build --mode solo",
+    "dev:solo": "vite --mode solo"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
