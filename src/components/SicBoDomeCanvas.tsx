@@ -53,9 +53,10 @@ const CAMERA_PRESETS: Record<
   CameraPreset,
   { pos: [number, number, number]; target: [number, number, number] }
 > = {
-  table: { pos: [0, 4.75, 7.85], target: [0, 1.42, 0] },
-  closeup: { pos: [0, 2.05, 3.35], target: [0, 0.42, 0] },
-  overhead: { pos: [0, 6.65, 2.05], target: [0, 0.55, 0] },
+  // Re-framed for the smaller (0.42) casino dice so they still read clearly.
+  table: { pos: [0, 4.75, 7.85], target: [0, 1.42, 0] }, // full dome + knob in frame
+  closeup: { pos: [0, 1.85, 3.05], target: [0, 0.32, 0] },
+  overhead: { pos: [0, 6.1, 1.85], target: [0, 0.4, 0] },
 };
 
 function computeResponsiveFov(width: number, height: number): number {
@@ -81,9 +82,20 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
+/** iPhone / iPad (incl. iPadOS "desktop" UA) / Android phones & tablets → mobile GPU budget. */
 function detectIsIPhoneSafari(): boolean {
   if (typeof navigator === 'undefined') return false;
-  return /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const ua = navigator.userAgent;
+  if (/iPhone|iPad|iPod|Android/i.test(ua)) return true;
+  // iPadOS 13+ reports a Mac UA; it is the only "Macintosh" with a multi-touch screen.
+  return /Macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1;
+}
+
+/** Optional `?gfx=high|low` URL override (testing / user preference). */
+function readGfxOverride(): 'high' | 'low' | null {
+  if (typeof window === 'undefined') return null;
+  const v = new URLSearchParams(window.location.search).get('gfx');
+  return v === 'high' || v === 'low' ? v : null;
 }
 
 function createRadialShadowTexture(): THREE.CanvasTexture {
@@ -110,9 +122,20 @@ interface RemoteTargetState {
   plateX: number;
   plateY: number;
   plateZ: number;
-  dice: Array<{ p: THREE.Vector3; q: THREE.Quaternion; prevVy: number }>;
-  lastAudioAt: number;
+  dice: Array<{ p: THREE.Vector3; q: THREE.Quaternion; v: THREE.Vector3 }>;
+  /** Previous closing speed for die pairs (0-1, 0-2, 1-2). */
+  pairClosing: [number, number, number];
+  lastPoseAt: number;
 }
+
+const PAIRS: ReadonlyArray<[number, number]> = [
+  [0, 1],
+  [0, 2],
+  [1, 2],
+];
+const _dp = new THREE.Vector3();
+const _dv = new THREE.Vector3();
+const _nv = new THREE.Vector3();
 
 export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>(
   function SicBoDomeCanvas(
@@ -142,11 +165,12 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       plateY: 0,
       plateZ: 0,
       dice: [
-        { p: new THREE.Vector3(-0.66, DIE_HALF + 0.01, 0.34), q: new THREE.Quaternion(), prevVy: 0 },
-        { p: new THREE.Vector3(0.66, DIE_HALF + 0.01, 0.28), q: new THREE.Quaternion(), prevVy: 0 },
-        { p: new THREE.Vector3(0, DIE_HALF + 0.01, -0.64), q: new THREE.Quaternion(), prevVy: 0 },
+        { p: new THREE.Vector3(-0.55, DIE_HALF + 0.01, 0.3), q: new THREE.Quaternion(), v: new THREE.Vector3() },
+        { p: new THREE.Vector3(0.55, DIE_HALF + 0.01, 0.24), q: new THREE.Quaternion(), v: new THREE.Vector3() },
+        { p: new THREE.Vector3(0, DIE_HALF + 0.01, -0.55), q: new THREE.Quaternion(), v: new THREE.Vector3() },
       ],
-      lastAudioAt: 0,
+      pairClosing: [0, 0, 0],
+      lastPoseAt: 0,
     });
 
     const physicsRef = useRef<SicBoPhysicsWorld | null>(null);
@@ -197,52 +221,60 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
           callbacksRef.current.audio.stopMotor();
         }
 
-        const nowMs = performance.now();
-        for (let i = 0; i < 3; i++) {
-          const d = pose.dice[i];
-          const targetDie = rt.dice[i];
-          const prevY = targetDie.p.y;
-          const nextVy = (d.p[1] - prevY) / 0.033;
-
-          if (
-            wasActive &&
-            (nextPhase === 'shaking' || nextPhase === 'settling') &&
-            nowMs - rt.lastAudioAt > 48
-          ) {
-            if (targetDie.prevVy < -1.35 && nextVy > 0.35 && d.p[1] < DIE_HALF + 0.35) {
-              callbacksRef.current.audio.playDiceHitPlate(
-                Math.min(10, Math.max(1.8, Math.abs(targetDie.prevVy) * 0.72)),
-              );
-              rt.lastAudioAt = nowMs;
-            } else if (Math.hypot(d.p[0], d.p[2]) > DOME_INNER_RADIUS - 0.48) {
-              callbacksRef.current.audio.playDiceHitGlass(4.5);
-              rt.lastAudioAt = nowMs;
-            }
-          }
-
-          targetDie.prevVy = nextVy;
-          targetDie.p.set(d.p[0], d.p[1], d.p[2]);
-          targetDie.q.set(d.q[0], d.q[1], d.q[2], d.q[3]);
+        const audio = callbacksRef.current.audio;
+        if (wasActive && nextPhase === 'settling' && wasPhase === 'shaking') {
+          // Motor off → dice drop and roll out: one short roll per round.
+          audio.playSettleRoll();
         }
 
-        if (
-          wasActive &&
-          nextPhase === 'settling' &&
-          nowMs - rt.lastAudioAt > 70
-        ) {
-          for (let a = 0; a < 3; a++) {
-            for (let b = a + 1; b < 3; b++) {
-              const dist = rt.dice[a].p.distanceTo(rt.dice[b].p);
-              if (dist < DIE_SIZE * 1.28) {
-                callbacksRef.current.audio.playDiceHitDice(3.8);
-                rt.lastAudioAt = nowMs;
-                break;
-              }
+        // Collision sounds inferred from pose deltas (server keyframes at ~30 Hz): a hit is a
+        // sharp reversal of the approach velocity, not mere proximity.
+        const nowMs = performance.now();
+        const dtSec = rt.lastPoseAt > 0 ? (nowMs - rt.lastPoseAt) / 1000 : 0;
+        rt.lastPoseAt = nowMs;
+        const moving = nextPhase === 'shaking' || nextPhase === 'settling';
+        const inferHits = wasActive && moving && dtSec > 0.012 && dtSec < 0.12;
+
+        for (let i = 0; i < 3; i++) {
+          const d = pose.dice[i];
+          const die = rt.dice[i];
+          _nv.set(d.p[0], d.p[1], d.p[2]);
+          if (inferHits) {
+            const vNew = _dp.subVectors(_nv, die.p).divideScalar(dtSec);
+            // Felt pad: falling die stops/bounces near the pad.
+            if (die.v.y < -0.9 && vNew.y > -0.15 && d.p[1] < rt.plateY + DIE_HALF + 0.14) {
+              audio.playDiceHitPlate(Math.abs(die.v.y) * 1.1);
             }
+            // Glass wall: outward radial speed reverses near the wall.
+            const r = Math.hypot(d.p[0], d.p[2]);
+            if (r > DOME_INNER_RADIUS - DIE_SIZE * 1.15 && r > 0.001) {
+              const ux = d.p[0] / r;
+              const uz = d.p[2] / r;
+              const vrPrev = die.v.x * ux + die.v.z * uz;
+              const vrNow = vNew.x * ux + vNew.z * uz;
+              if (vrPrev > 0.8 && vrNow < 0.15) audio.playDiceHitGlass(vrPrev * 1.2);
+            }
+            die.v.copy(vNew);
+          } else {
+            die.v.set(0, 0, 0);
           }
-        } else if (wasActive && wasPhase === 'settling' && nextPhase === 'settled' && nowMs - rt.lastAudioAt > 140) {
-          callbacksRef.current.audio.playDiceHitPlate(1.9);
-          rt.lastAudioAt = nowMs;
+          die.p.copy(_nv);
+          die.q.set(d.q[0], d.q[1], d.q[2], d.q[3]);
+        }
+
+        // Dice ↔ dice: closing speed collapses while the pair is in contact range.
+        for (let k = 0; k < PAIRS.length; k++) {
+          const [a, b] = PAIRS[k];
+          const A = rt.dice[a];
+          const B = rt.dice[b];
+          _dp.subVectors(B.p, A.p);
+          const dist = _dp.length();
+          _dv.subVectors(B.v, A.v);
+          const closing = dist > 1e-4 ? -_dv.dot(_dp) / dist : 0;
+          if (inferHits && dist < DIE_SIZE * 1.3 && rt.pairClosing[k] > 0.8 && closing < 0.2) {
+            audio.playDiceHitDice(rt.pairClosing[k] * 1.2);
+          }
+          rt.pairClosing[k] = inferHits ? closing : 0;
         }
 
         requestWakeRef.current();
@@ -266,9 +298,10 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       const container = mountRef.current;
       if (!container) return;
 
-      const isSoftwareGl = detectSoftwareWebGL();
-      const isIPhone = detectIsIPhoneSafari();
-      const isLowTier = isSoftwareGl || isIPhone;
+      const gfxOverride = readGfxOverride();
+      const isSoftwareGl = gfxOverride === 'high' ? false : detectSoftwareWebGL();
+      const isIPhone = gfxOverride === 'high' ? false : detectIsIPhoneSafari();
+      const isLowTier = gfxOverride === 'low' || isSoftwareGl || isIPhone;
 
       const width = container.clientWidth || 1280;
       const height = container.clientHeight || 520;
@@ -288,7 +321,7 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       renderer.setPixelRatio(dpr);
       renderer.setSize(width, height);
       renderer.shadowMap.enabled = !isSoftwareGl;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoft was removed in three r18x
 
       renderer.domElement.style.display = 'block';
       renderer.domElement.style.width = '100%';
@@ -369,10 +402,12 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       keyLight.shadow.mapSize.set(1024, 1024);
       keyLight.shadow.camera.near = 1;
       keyLight.shadow.camera.far = 22;
-      keyLight.shadow.camera.left = -4.5;
-      keyLight.shadow.camera.right = 4.5;
-      keyLight.shadow.camera.top = 4.5;
-      keyLight.shadow.camera.bottom = -4.5;
+      // Tighter frustum → crisper shadows for the smaller dice at the same map size.
+      keyLight.shadow.camera.left = -3.2;
+      keyLight.shadow.camera.right = 3.2;
+      keyLight.shadow.camera.top = 3.2;
+      keyLight.shadow.camera.bottom = -3.2;
+      keyLight.shadow.radius = 3;
       keyLight.shadow.bias = -0.0005;
       keyLight.shadow.normalBias = 0.02;
       scene.add(keyLight);
@@ -751,16 +786,16 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
         composer.addPass(renderPass);
 
         ssaoPass = new SSAOPass(scene, camera, width, height);
-        ssaoPass.kernelRadius = 0.42;
+        ssaoPass.kernelRadius = 0.32; // scaled with the 0.42 dice
         ssaoPass.minDistance = 0.001;
         ssaoPass.maxDistance = 0.08;
         composer.addPass(ssaoPass);
 
         bloomPass = new UnrealBloomPass(
           new THREE.Vector2(width, height),
-          0.15,
-          0.35,
-          0.85,
+          0.1,
+          0.3,
+          0.92,
         );
         composer.addPass(bloomPass);
 
@@ -861,6 +896,8 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       let lastTime = performance.now();
       let livePreviewTimer = 0;
       let coverY = 7.5;
+      let localAcc = 0;
+      let shakeEnv = 0;
 
       const afterDraw = (cb: () => void) => {
         const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -893,17 +930,18 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
         const activePhase = useRemote ? remoteTargetRef.current.phase : physics.phase;
 
         if (!useRemote) {
+          // Same fixed 1/60 s step as the authoritative server.
           const fixedStep = 1 / 60;
-          let remaining = frameDt;
-          while (remaining > 0.0001) {
-            const stepDt = Math.min(remaining, fixedStep);
-            physics.step(stepDt);
-            remaining -= stepDt;
+          localAcc = Math.min(localAcc + frameDt, fixedStep * 8);
+          while (localAcc >= fixedStep) {
+            physics.step(fixedStep);
+            localAcc -= fixedStep;
           }
 
           if (physics.phase !== prevPhase) {
             if (prevPhase === 'shaking' && physics.phase !== 'shaking') {
               callbacksRef.current.audio.stopMotor();
+              if (physics.phase === 'settling') callbacksRef.current.audio.playSettleRoll();
             }
             prevPhase = physics.phase;
             callbacksRef.current.onPhaseChange(physics.phase);
@@ -916,6 +954,15 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
               callbacksRef.current.onDiceLivePreview?.(physics.getCurrentFaces());
             }
           }
+        }
+
+        // Shaker loop gain follows the actual plate vibration (peak envelope of pad motion).
+        if (activePhase === 'shaking') {
+          const amp = Math.hypot(padGroup.position.y, padGroup.position.x * 0.6, padGroup.position.z * 0.6);
+          shakeEnv = Math.max(amp / 0.07, shakeEnv * Math.exp(-frameDt / 0.16));
+          callbacksRef.current.audio.setShakeIntensity(Math.min(1, shakeEnv));
+        } else {
+          shakeEnv = 0;
         }
 
         // Cover remains lowered through shaking AND settling, only lifting after settled

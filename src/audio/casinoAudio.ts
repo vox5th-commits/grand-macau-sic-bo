@@ -1,80 +1,65 @@
-import { extractTrimmedPcm } from './sampleSlicer';
+/**
+ * Casino audio engine (Web Audio only — no HTMLAudioElement).
+ *
+ * Samples are short, pre-trimmed mono WAVs in /public/sounds (cut offline from the
+ * user's downloaded dice recordings: no leading silence, no ID3/album-art, no MP3
+ * encoder delay). They are fetched at startup, decoded into AudioBuffers on the first
+ * user gesture (iOS Safari unlock), and played with sample-accurate timing.
+ *
+ * - Shaker bed: a seamless loop whose gain follows the live plate vibration intensity
+ *   (setShakeIntensity), faded in/out by startMotor/stopMotor.
+ * - Collisions: short one-shots (dice↔dice clack, dice↔pad thud, synthesized glass tick)
+ *   with random pitch, gain by impact speed and per-category throttling.
+ * - Settle: one short roll when the dice come to rest.
+ * - Chip clicks, win chime: synthesized (no suitable samples).
+ */
 
-const SAMPLE_PATHS = {
-  glass: '/assets/aistudio/dice-in-a-glass-cowardly-thrown_9c502c15.mp3',
-  shake: '/assets/aistudio/shake-and-roll-dice_ccf3183f.mp3',
-  roll: '/assets/aistudio/dice-roll-sound-2_b85472bd.mp3',
+const SAMPLE_URLS = {
+  shakeLoopA: '/sounds/shaker_loop.wav',
+  shakeLoopB: '/sounds/shaker_loop_alt.wav',
+  hit1: '/sounds/dice_hit_1.wav',
+  hit2: '/sounds/dice_hit_2.wav',
+  hit3: '/sounds/dice_hit_3.wav',
+  hit4: '/sounds/dice_hit_4.wav',
+  thud1: '/sounds/plate_thud_1.wav',
+  thud2: '/sounds/plate_thud_2.wav',
+  thud3: '/sounds/plate_thud_3.wav',
+  settleRoll: '/sounds/dice_roll_short.wav',
 } as const;
 
-type SampleKey = keyof typeof SAMPLE_PATHS;
+type SampleKey = keyof typeof SAMPLE_URLS;
 
-interface SampleClipSpec {
-  source: SampleKey;
-  startSec: number;
-  endSec: number;
-  threshold?: number;
-  normalizePeak?: number;
-  loopCrossfadeSec?: number;
-}
+const SHAKE_LOOP_KEYS: SampleKey[] = ['shakeLoopA', 'shakeLoopB'];
+const DICE_HIT_KEYS: SampleKey[] = ['hit1', 'hit2', 'hit3', 'hit4'];
+const PLATE_THUD_KEYS: SampleKey[] = ['thud1', 'thud2', 'thud3'];
 
-const SHAKE_LOOP_SPECS: SampleClipSpec[] = [
-  { source: 'glass', startSec: 3.77, endSec: 5.93, normalizePeak: 0.74, loopCrossfadeSec: 0.085 },
-  { source: 'glass', startSec: 16.08, endSec: 17.82, normalizePeak: 0.74, loopCrossfadeSec: 0.085 },
-  { source: 'shake', startSec: 2.14, endSec: 4.3, normalizePeak: 0.72, loopCrossfadeSec: 0.085 },
-  { source: 'shake', startSec: 10.66, endSec: 12.4, normalizePeak: 0.72, loopCrossfadeSec: 0.085 },
-];
-
-const DICE_HIT_SPECS: SampleClipSpec[] = [
-  { source: 'glass', startSec: 22.2, endSec: 22.43, normalizePeak: 0.86 },
-  { source: 'shake', startSec: 6.27, endSec: 6.64, normalizePeak: 0.86 },
-  { source: 'shake', startSec: 8.45, endSec: 8.68, normalizePeak: 0.86 },
-  { source: 'shake', startSec: 14.77, endSec: 15.03, normalizePeak: 0.82 },
-];
-
-const GLASS_HIT_SPECS: SampleClipSpec[] = [
-  { source: 'glass', startSec: 0.47, endSec: 0.88, normalizePeak: 0.86 },
-  { source: 'glass', startSec: 9.11, endSec: 9.48, normalizePeak: 0.86 },
-  { source: 'glass', startSec: 12.6, endSec: 12.82, normalizePeak: 0.86 },
-  { source: 'glass', startSec: 21.47, endSec: 21.73, normalizePeak: 0.78 },
-];
-
-const PLATE_ROLL_SPECS: SampleClipSpec[] = [
-  { source: 'roll', startSec: 0.03, endSec: 0.38, normalizePeak: 0.88 },
-  { source: 'shake', startSec: 0.05, endSec: 0.45, normalizePeak: 0.82 },
-];
-
-const PLATE_SOFT_TAP_SPEC: SampleClipSpec = {
-  source: 'roll',
-  startSec: 0.63,
-  endSec: 0.75,
-  threshold: 0.012,
-  normalizePeak: 0.75,
-};
+/** Peak gain of the shaker loop at full plate intensity. */
+const SHAKE_LOOP_MAX_GAIN = 0.55;
+/** Floor so the bed never fully drops out while the motor is nominally on. */
+const SHAKE_LOOP_MIN_GAIN = 0.06;
 
 export class CasinoAudioEngine {
   private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
   private muted = false;
   private disposed = false;
 
   private lastClackTime = 0;
   private lastGlassTime = 0;
   private lastPlateTime = 0;
-  private lastShakeLoopIdx = -1;
+  private lastAnyHitTime = 0;
+  private lastSettleTime = 0;
+  private loopIdx = -1;
 
   private motorWanted = false;
+  private shakeIntensity = 1;
   private shakeSource: AudioBufferSourceNode | null = null;
   private shakeGain: GainNode | null = null;
 
-  private rawFetchPromise: Promise<Partial<Record<SampleKey, ArrayBuffer>>> | null = null;
-  private rawBuffers: Partial<Record<SampleKey, ArrayBuffer>> | null = null;
+  private rawFetchPromise: Promise<void> | null = null;
+  private rawBuffers: Partial<Record<SampleKey, ArrayBuffer>> = {};
   private decodePromise: Promise<void> | null = null;
-  private decodedReady = false;
-
-  private shakeLoopBuffers: AudioBuffer[] = [];
-  private diceHitBuffers: AudioBuffer[] = [];
-  private glassHitBuffers: AudioBuffer[] = [];
-  private plateRollBuffers: AudioBuffer[] = [];
-  private plateSoftTapBuffer: AudioBuffer | null = null;
+  private buffers: Partial<Record<SampleKey, AudioBuffer>> = {};
 
   public isMuted(): boolean {
     return this.muted;
@@ -82,49 +67,58 @@ export class CasinoAudioEngine {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
-    if (muted) {
-      this.stopMotor();
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(muted ? 0 : 1, this.ctx.currentTime, 0.02);
     }
+    if (muted) this.stopMotor();
   }
 
-  /**
-   * Pre-fetches the raw MP3 sample bytes so they are cached in memory before the
-   * user's first gesture creates or unlocks the Web AudioContext.
-   */
-  public preloadRaw(): void {
-    if (this.disposed || typeof window === 'undefined' || typeof fetch !== 'function') return;
-    if (this.rawFetchPromise) return;
-
+  /** Fetch the (small) WAV bytes early so decoding can start right at the first tap. */
+  public preload(): void {
+    if (this.disposed || this.rawFetchPromise) return;
+    if (typeof window === 'undefined' || typeof fetch !== 'function') return;
     this.rawFetchPromise = Promise.all(
-      (Object.entries(SAMPLE_PATHS) as [SampleKey, string][]).map(async ([key, url]) => {
+      (Object.entries(SAMPLE_URLS) as [SampleKey, string][]).map(async ([key, url]) => {
         try {
           const res = await fetch(url);
-          if (!res.ok) return [key, undefined] as const;
-          const buf = await res.arrayBuffer();
-          return [key, buf] as const;
+          if (res.ok) this.rawBuffers[key] = await res.arrayBuffer();
         } catch {
-          return [key, undefined] as const;
+          // Missing sample: that sound simply stays silent / falls back to synthesis.
         }
       }),
-    ).then((entries) => {
-      const out: Partial<Record<SampleKey, ArrayBuffer>> = {};
-      for (const [k, v] of entries) {
-        if (v) out[k] = v;
-      }
-      this.rawBuffers = out;
-      return out;
-    });
+    ).then(() => undefined);
+  }
+
+  /** Backwards-compatible alias used by App.tsx. */
+  public preloadRaw(): void {
+    this.preload();
   }
 
   private ensureContext(): AudioContext | null {
-    if (this.muted || this.disposed) return null;
-    if (typeof window === 'undefined') return null;
+    if (this.muted || this.disposed || typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+      // iOS 17+: play through the ringer/silent switch like a game, not like a notification.
+      const nav = navigator as Navigator & { audioSession?: { type: string } };
+      try {
+        if (nav.audioSession) nav.audioSession.type = 'playback';
+      } catch {
+        // ignore
+      }
+      this.ctx = new AudioCtx({ latencyHint: 'interactive' });
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -10;
+      comp.knee.value = 8;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.002;
+      comp.release.value = 0.12;
+      this.master = this.ctx.createGain();
+      this.master.gain.value = 1;
+      this.master.connect(comp);
+      comp.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -132,292 +126,249 @@ export class CasinoAudioEngine {
     return this.ctx;
   }
 
+  /** Call from any user gesture (tap/click/key). Creates/resumes the context and decodes samples. */
   public unlock(): void {
-    this.preloadRaw();
+    this.preload();
     const ctx = this.ensureContext();
-    if (ctx) {
-      void this.ensureDecoded(ctx);
+    if (!ctx) return;
+    // iOS needs a sound started inside the gesture to fully unlock output.
+    try {
+      const silent = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const src = ctx.createBufferSource();
+      src.buffer = silent;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // ignore
     }
+    void this.ensureDecoded(ctx);
   }
 
-  private createBufferFromPcm(
-    ctx: AudioContext,
-    channels: Float32Array[],
-    sampleRate: number,
-  ): AudioBuffer {
-    const length = channels[0]?.length ?? 1;
-    const out = ctx.createBuffer(channels.length, length, sampleRate);
-    for (let c = 0; c < channels.length; c++) {
-      const copy = new Float32Array(channels[c].length);
-      copy.set(channels[c]);
-      out.copyToChannel(copy, c);
-    }
-    return out;
-  }
-
-  private sliceBuffer(
-    ctx: AudioContext,
-    sourceBuffer: AudioBuffer,
-    spec: SampleClipSpec,
-  ): AudioBuffer {
-    const channels: Float32Array[] = [];
-    for (let c = 0; c < sourceBuffer.numberOfChannels; c++) {
-      channels.push(sourceBuffer.getChannelData(c));
-    }
-    const pcm = extractTrimmedPcm(channels, sourceBuffer.sampleRate, spec.startSec, spec.endSec, {
-      threshold: spec.threshold ?? 0.022,
-      normalizePeak: spec.normalizePeak ?? 0.85,
-      loopCrossfadeSec: spec.loopCrossfadeSec ?? 0,
-    });
-    return this.createBufferFromPcm(ctx, pcm, sourceBuffer.sampleRate);
-  }
-
-  private async ensureDecoded(ctx: AudioContext): Promise<void> {
-    if (this.decodedReady || this.disposed) return;
+  private ensureDecoded(ctx: AudioContext): Promise<void> {
     if (this.decodePromise) return this.decodePromise;
-
-    this.preloadRaw();
-
+    this.preload();
     this.decodePromise = (async () => {
-      try {
-        const rawMap = this.rawBuffers ?? (await this.rawFetchPromise) ?? {};
-        const decodedMap: Partial<Record<SampleKey, AudioBuffer>> = {};
-
-        await Promise.all(
-          (Object.entries(rawMap) as [SampleKey, ArrayBuffer | undefined][]).map(
-            async ([key, raw]) => {
-              if (!raw || this.disposed) return;
-              try {
-                // Clone ArrayBuffer because decodeAudioData detaches its input buffer
-                decodedMap[key] = await ctx.decodeAudioData(raw.slice(0));
-              } catch {
-                // Ignore corrupt/unsupported decode failure gracefully
-              }
-            },
-          ),
-        );
-
-        if (this.disposed) return;
-
-        const buildClips = (specs: SampleClipSpec[]): AudioBuffer[] => {
-          const list: AudioBuffer[] = [];
-          for (const spec of specs) {
-            const src = decodedMap[spec.source];
-            if (src) {
-              list.push(this.sliceBuffer(ctx, src, spec));
-            }
+      await this.rawFetchPromise;
+      await Promise.all(
+        (Object.keys(this.rawBuffers) as SampleKey[]).map(async (key) => {
+          const raw = this.rawBuffers[key];
+          if (!raw || this.disposed) return;
+          try {
+            // slice(): decodeAudioData detaches its input buffer.
+            this.buffers[key] = await ctx.decodeAudioData(raw.slice(0));
+          } catch {
+            // Undecodable sample: stays silent.
           }
-          return list;
-        };
-
-        this.shakeLoopBuffers = buildClips(SHAKE_LOOP_SPECS);
-        this.diceHitBuffers = buildClips(DICE_HIT_SPECS);
-        this.glassHitBuffers = buildClips(GLASS_HIT_SPECS);
-        this.plateRollBuffers = buildClips(PLATE_ROLL_SPECS);
-
-        const softSrc = decodedMap[PLATE_SOFT_TAP_SPEC.source];
-        if (softSrc) {
-          this.plateSoftTapBuffer = this.sliceBuffer(ctx, softSrc, PLATE_SOFT_TAP_SPEC);
-        }
-
-        this.decodedReady = true;
-
-        // If user started holding SHAKE DICE while buffers were still decoding, start loop now
-        if (this.motorWanted && !this.muted && !this.shakeSource) {
-          this.beginLoopNode(ctx);
-        }
-      } catch {
-        this.decodePromise = null;
+        }),
+      );
+      if (this.motorWanted && !this.shakeSource && !this.disposed) {
+        this.beginLoopNode(ctx);
       }
     })();
-
     return this.decodePromise;
   }
 
-  private pickRandom<T>(items: T[]): T | null {
-    if (items.length === 0) return null;
-    return items[Math.floor(Math.random() * items.length)] ?? null;
+  private pick(keys: SampleKey[]): AudioBuffer | null {
+    const avail = keys.map((k) => this.buffers[k]).filter((b): b is AudioBuffer => Boolean(b));
+    if (avail.length === 0) return null;
+    return avail[Math.floor(Math.random() * avail.length)];
   }
 
-  private playBufferOneShot(
+  private playOneShot(
     ctx: AudioContext,
     buffer: AudioBuffer,
     gainVal: number,
-    playbackRate: number,
-    filterConfig?: { type: BiquadFilterType; frequency: number },
+    rate: number,
+    filter?: { type: BiquadFilterType; frequency: number },
   ): void {
+    if (!this.master) return;
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
     src.buffer = buffer;
-    src.playbackRate.setValueAtTime(playbackRate, now);
-
+    src.playbackRate.value = rate;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(gainVal, now);
-
-    if (filterConfig) {
-      const filter = ctx.createBiquadFilter();
-      filter.type = filterConfig.type;
-      filter.frequency.setValueAtTime(filterConfig.frequency, now);
-      src.connect(filter);
-      filter.connect(gain);
+    gain.gain.value = gainVal;
+    if (filter) {
+      const f = ctx.createBiquadFilter();
+      f.type = filter.type;
+      f.frequency.value = filter.frequency;
+      src.connect(f);
+      f.connect(gain);
     } else {
       src.connect(gain);
     }
-
-    gain.connect(ctx.destination);
+    gain.connect(this.master);
     src.start(now);
   }
 
-  /** Ivory-on-ivory crisp dice collision */
+  /** Global cap so a burst of detected contacts never turns into a buzz. */
+  private passGlobalThrottle(now: number): boolean {
+    if (now - this.lastAnyHitTime < 0.018) return false;
+    this.lastAnyHitTime = now;
+    return true;
+  }
+
+  /** Ivory-on-ivory clack (dice↔dice). impactSpeed in world units/s. */
   public playDiceHitDice(impactSpeed: number): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     void this.ensureDecoded(ctx);
-
     const now = ctx.currentTime;
-    if (now - this.lastClackTime < 0.042 || impactSpeed < 1.2) return;
-    const buf = this.pickRandom(this.diceHitBuffers);
-    if (!buf) return;
-
+    if (impactSpeed < 0.6 || now - this.lastClackTime < 0.035) return;
+    const buf = this.pick(DICE_HIT_KEYS);
+    if (!buf || !this.passGlobalThrottle(now)) return;
     this.lastClackTime = now;
-    const gainVal = Math.min(0.52, Math.max(0.08, (impactSpeed - 0.9) / 14));
-    const rate = 0.94 + Math.random() * 0.14;
-    this.playBufferOneShot(ctx, buf, gainVal, rate);
+    const g = Math.min(0.6, Math.max(0.06, (impactSpeed - 0.4) / 7));
+    this.playOneShot(ctx, buf, g, 0.92 + Math.random() * 0.2);
   }
 
-  /** Dice landing & rolling on the cushioned casino shaker pad */
+  /** Die landing on the felt shaker pad. */
   public playDiceHitPlate(impactSpeed: number): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     void this.ensureDecoded(ctx);
-
     const now = ctx.currentTime;
-    const isSoftTap = impactSpeed < 2.6 && this.plateSoftTapBuffer !== null;
-    const minInterval = isSoftTap ? 0.05 : 0.095;
-    if (now - this.lastPlateTime < minInterval || impactSpeed < 1.05) return;
-
-    const buf = isSoftTap
-      ? this.plateSoftTapBuffer
-      : this.pickRandom(this.plateRollBuffers) ?? this.plateSoftTapBuffer;
-    if (!buf) return;
-
+    if (impactSpeed < 0.7 || now - this.lastPlateTime < 0.04) return;
+    const buf = this.pick(PLATE_THUD_KEYS);
+    if (!buf || !this.passGlobalThrottle(now)) return;
     this.lastPlateTime = now;
-    const gainVal = isSoftTap
-      ? Math.min(0.32, Math.max(0.08, impactSpeed / 9))
-      : Math.min(0.58, Math.max(0.12, (impactSpeed - 0.8) / 13));
-    const rate = 0.95 + Math.random() * 0.11;
-
-    this.playBufferOneShot(ctx, buf, gainVal, rate, {
-      type: 'lowpass',
-      frequency: 3600,
-    });
+    const g = Math.min(0.55, Math.max(0.05, (impactSpeed - 0.5) / 8));
+    this.playOneShot(ctx, buf, g, 0.9 + Math.random() * 0.22, { type: 'lowpass', frequency: 4200 });
   }
 
-  /** Dice ricocheting off the borosilicate glass dome */
+  /** Die ticking off the glass dome wall (synthesized: no clean glass sample in the source pack). */
   public playDiceHitGlass(impactSpeed: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.master) return;
+    const now = ctx.currentTime;
+    if (impactSpeed < 0.8 || now - this.lastGlassTime < 0.05) return;
+    if (!this.passGlobalThrottle(now)) return;
+    this.lastGlassTime = now;
+
+    const g = Math.min(0.16, Math.max(0.02, (impactSpeed - 0.6) / 30));
+    const j = 0.92 + Math.random() * 0.16;
+    const osc = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const hp = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc2.type = 'sine';
+    osc.frequency.setValueAtTime(3300 * j, now);
+    osc2.frequency.setValueAtTime(5150 * j, now);
+    hp.type = 'highpass';
+    hp.frequency.value = 1500;
+    gain.gain.setValueAtTime(g, now);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.07);
+    osc.connect(hp);
+    osc2.connect(hp);
+    hp.connect(gain);
+    gain.connect(this.master);
+    osc.start(now);
+    osc2.start(now);
+    osc.stop(now + 0.08);
+    osc2.stop(now + 0.08);
+  }
+
+  /** One short roll when the dice come to rest (call once per round). */
+  public playSettleRoll(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     void this.ensureDecoded(ctx);
-
     const now = ctx.currentTime;
-    if (now - this.lastGlassTime < 0.045 || impactSpeed < 1.4) return;
-    const buf = this.pickRandom(this.glassHitBuffers);
+    if (now - this.lastSettleTime < 1.0) return;
+    const buf = this.buffers.settleRoll;
     if (!buf) return;
+    this.lastSettleTime = now;
+    this.playOneShot(ctx, buf, 0.32, 0.97 + Math.random() * 0.06, { type: 'lowpass', frequency: 5000 });
+  }
 
-    this.lastGlassTime = now;
-    const gainVal = Math.min(0.45, Math.max(0.07, (impactSpeed - 1.1) / 16));
-    const rate = 0.95 + Math.random() * 0.12;
+  /**
+   * Live shake intensity 0..1 (derived from the plate vibration amplitude).
+   * Smoothly drives the loop gain so the rattle swells and dies with the actual motion.
+   */
+  public setShakeIntensity(intensity: number): void {
+    this.shakeIntensity = Math.max(0, Math.min(1, intensity));
+    if (this.ctx && this.shakeGain) {
+      this.shakeGain.gain.setTargetAtTime(this.loopGainFor(this.shakeIntensity), this.ctx.currentTime, 0.04);
+    }
+  }
 
-    this.playBufferOneShot(ctx, buf, gainVal, rate, {
-      type: 'highpass',
-      frequency: 260,
-    });
+  private loopGainFor(intensity: number): number {
+    return SHAKE_LOOP_MIN_GAIN + (SHAKE_LOOP_MAX_GAIN - SHAKE_LOOP_MIN_GAIN) * intensity;
   }
 
   private beginLoopNode(ctx: AudioContext): void {
-    if (this.shakeLoopBuffers.length === 0) return;
-    this.stopActiveLoopNode(ctx);
+    if (!this.master) return;
+    this.loopIdx = (this.loopIdx + 1) % SHAKE_LOOP_KEYS.length;
+    const buf = this.buffers[SHAKE_LOOP_KEYS[this.loopIdx]] ?? this.pick(SHAKE_LOOP_KEYS);
+    if (!buf) return;
+    this.stopLoopNode(ctx);
 
-    // Rotate through real glass & shaker rattle loops so every shake feels organic
-    this.lastShakeLoopIdx = (this.lastShakeLoopIdx + 1) % this.shakeLoopBuffers.length;
-    const buf = this.shakeLoopBuffers[this.lastShakeLoopIdx];
     const now = ctx.currentTime;
-
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.loop = true;
-    src.playbackRate.setValueAtTime(0.97 + Math.random() * 0.06, now);
-
+    src.playbackRate.value = 0.97 + Math.random() * 0.06;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.48, now + 0.065);
-
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(this.loopGainFor(this.shakeIntensity), now + 0.06);
     src.connect(gain);
-    gain.connect(ctx.destination);
-
-    // Start at a slight random offset within the loop for natural variety
-    const startOffset = Math.random() * Math.max(0, buf.duration - 0.25);
-    src.start(now, startOffset);
-
+    gain.connect(this.master);
+    src.start(now, Math.random() * Math.max(0, buf.duration - 0.2));
     this.shakeSource = src;
     this.shakeGain = gain;
   }
 
-  private stopActiveLoopNode(ctx: AudioContext): void {
-    if (!this.shakeSource || !this.shakeGain) return;
-    const now = ctx.currentTime;
+  private stopLoopNode(ctx: AudioContext): void {
     const src = this.shakeSource;
     const gain = this.shakeGain;
     this.shakeSource = null;
     this.shakeGain = null;
-
+    if (!src || !gain) return;
+    const now = ctx.currentTime;
     try {
       gain.gain.cancelScheduledValues(now);
-      gain.gain.setValueAtTime(Math.max(0.001, gain.gain.value), now);
-      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.14);
-      src.stop(now + 0.16);
+      gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+      src.stop(now + 0.17);
     } catch {
-      // Ignore already stopped source
+      // already stopped
     }
   }
 
-  /** Continuous real sampled dice-in-glass rattling while holding SHAKE DICE */
+  /** Shake started (local press or remote phase change). */
   public startMotor(): void {
     this.motorWanted = true;
+    this.shakeIntensity = 1;
     const ctx = this.ensureContext();
     if (!ctx) return;
-
-    if (!this.decodedReady) {
-      void this.ensureDecoded(ctx);
-      return;
-    }
-    this.beginLoopNode(ctx);
+    if (this.shakeSource) return;
+    void this.ensureDecoded(ctx).then(() => {
+      if (this.motorWanted && !this.shakeSource && this.ctx) this.beginLoopNode(this.ctx);
+    });
   }
 
+  /** Shake ended (settling began). 150 ms fade-out. */
   public stopMotor(): void {
     this.motorWanted = false;
-    if (!this.ctx) return;
-    this.stopActiveLoopNode(this.ctx);
+    if (this.ctx) this.stopLoopNode(this.ctx);
   }
 
   /** Clay casino chip placement click */
   public playChipClick(): void {
     const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!ctx || !this.master) return;
     const now = ctx.currentTime;
-
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
     const base = 1850 + Math.random() * 260;
     osc.frequency.setValueAtTime(base, now);
     osc.frequency.exponentialRampToValueAtTime(750, now + 0.025);
-
     gain.gain.setValueAtTime(0.14, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
-
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.master);
     osc.start(now);
     osc.stop(now + 0.036);
   }
@@ -425,23 +376,21 @@ export class CasinoAudioEngine {
   /** Warm Macau win chime */
   public playWinChime(bigWin = false): void {
     const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!ctx || !this.master) return;
+    const master = this.master;
     const now = ctx.currentTime;
     const notes = bigWin ? [523.25, 659.25, 783.99, 1046.5] : [523.25, 659.25, 783.99];
-
     notes.forEach((freq, idx) => {
       const t = now + idx * 0.075;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, t);
-
       gain.gain.setValueAtTime(0.001, t);
       gain.gain.linearRampToValueAtTime(0.11, t + 0.018);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
-
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(master);
       osc.start(t);
       osc.stop(t + 0.45);
     });
@@ -450,14 +399,12 @@ export class CasinoAudioEngine {
   public dispose(): void {
     this.disposed = true;
     this.stopMotor();
-    this.shakeLoopBuffers = [];
-    this.diceHitBuffers = [];
-    this.glassHitBuffers = [];
-    this.plateRollBuffers = [];
-    this.plateSoftTapBuffer = null;
+    this.buffers = {};
+    this.rawBuffers = {};
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;
+      this.master = null;
     }
   }
 }
