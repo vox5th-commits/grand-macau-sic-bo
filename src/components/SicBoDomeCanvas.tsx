@@ -349,7 +349,7 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       let disposed = false;
       const hdrLoader = new HDRLoader();
       hdrLoader.load(
-        '/hdr/casino_studio_2k.hdr',
+        `${import.meta.env.BASE_URL}hdr/casino_studio_2k.hdr`,
         (hdrTex) => {
           if (disposed) {
             hdrTex.dispose();

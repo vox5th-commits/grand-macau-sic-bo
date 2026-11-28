@@ -4,8 +4,19 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
+  // `vite build --mode solo` → serverless single-player build (static, no WebSocket).
+  // SOLO_BASE sets the public path: GitHub Pages default, or e.g. /solo/ when hosted under the box server.
+  const isSolo = mode === 'solo';
+  const soloBase = process.env.SOLO_BASE || '/grand-macau-sic-bo/';
   return {
+    base: isSolo ? soloBase : '/',
+    define: {
+      __SOLO__: JSON.stringify(isSolo),
+    },
+    build: isSolo
+      ? { outDir: process.env.SOLO_OUT_DIR || 'dist-solo', emptyOutDir: true }
+      : undefined,
     plugins: [
       react(),
       tailwindcss(),
@@ -19,7 +30,7 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
+          const distDir = path.resolve(__dirname, isSolo ? process.env.SOLO_OUT_DIR || 'dist-solo' : 'dist');
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
