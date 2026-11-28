@@ -397,15 +397,32 @@ export class SicBoRoom {
   private startPhysicsLoop(): void {
     if (this.simTimer) return;
     this.tickCounter = 0;
+    // Fixed-step accumulator: Node's setInterval drifts (≈17 ms, and longer under load), so
+    // advance the simulation by wall-clock time in exact 1/60 s steps. Same step size as the
+    // unit tests, so the authoritative result is reproducible.
+    const STEP = 1 / 60;
+    let last = performance.now();
+    let acc = 0;
     this.simTimer = setInterval(() => {
-      this.physics.step(1 / 60);
-      this.tickCounter++;
+      const now = performance.now();
+      acc = Math.min(acc + (now - last) / 1000, STEP * 6); // cap catch-up after a stall
+      last = now;
+
+      let stepped = false;
+      while (acc >= STEP && this.simTimer) {
+        acc -= STEP;
+        this.physics.step(STEP);
+        this.tickCounter++;
+        stepped = true;
+        if (this.physics.phase === 'settled') break; // handlePhysicsSettled already ran
+      }
+      if (!stepped || !this.simTimer) return;
 
       if (this.physics.phase !== this.phase && this.physics.phase !== 'settled') {
         this.phase = this.physics.phase;
       }
 
-      // Broadcast physics keyframes at 30Hz (every 2 ticks) for silky multi-client rendering
+      // Broadcast physics keyframes at ~30Hz for smooth multi-client interpolation
       if (this.tickCounter % 2 === 0 && (this.phase === 'shaking' || this.phase === 'settling')) {
         this.broadcaster.broadcast({
           type: 'physics:pose',
@@ -413,7 +430,7 @@ export class SicBoRoom {
           pose: this.getPhysicsPose(),
         });
       }
-    }, 1000 / 60);
+    }, 1000 / 120);
   }
 
   private stopPhysicsLoop(): void {

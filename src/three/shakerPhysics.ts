@@ -2,9 +2,9 @@ import * as CANNON from 'cannon-es';
 import { computeNearestFlatQuaternion, readDiceTopFace } from '../game/diceOrientation';
 import type { DiceRoll } from '../game/sicboRules';
 
-export const DIE_SIZE = 0.56;
+export const DIE_SIZE = 0.42;
 export const DIE_HALF = DIE_SIZE / 2;
-export const DIE_CORNER_RADIUS = 0.032;
+export const DIE_CORNER_RADIUS = 0.024;
 export const DOME_INNER_RADIUS = 2.02;
 export const DOME_CYL_HEIGHT = 1.38;
 
@@ -34,7 +34,88 @@ const LOCAL_CORNERS: ReadonlyArray<[number, number, number]> = (() => {
 interface AlignTarget {
   startQ: [number, number, number, number];
   endQ: [number, number, number, number];
-  startY: number;
+  startPos: [number, number, number];
+  endPos: [number, number, number];
+}
+
+/** Duration of the final flat-snap (seconds). Short enough to read as the die "seating". */
+export const FLAT_ALIGN_DURATION = 0.22;
+
+/** Horizontal half-extent of a flat die's square footprint along world direction `phi`. */
+function footprintExtent(yaw: number, phi: number): number {
+  const a = phi - yaw;
+  return DIE_HALF * (Math.abs(Math.cos(a)) + Math.abs(Math.sin(a)));
+}
+
+/** Yaw (rotation about world Y) of a die whose quaternion is already flat. */
+function flatYaw(q: { x: number; y: number; z: number; w: number }): number {
+  // Rotate local +X; if +X is (anti)parallel to world Y use local +Z instead.
+  const rot = (vx: number, vy: number, vz: number): [number, number, number] => {
+    const { x, y, z, w } = q;
+    const ix = w * vx + y * vz - z * vy;
+    const iy = w * vy + z * vx - x * vz;
+    const iz = w * vz + x * vy - y * vx;
+    const iw = -x * vx - y * vy - z * vz;
+    return [
+      ix * w + iw * -x + iy * -z - iz * -y,
+      iy * w + iw * -y + iz * -x - ix * -z,
+      iz * w + iw * -z + ix * -y - iy * -x,
+    ];
+  };
+  let v = rot(1, 0, 0);
+  if (Math.abs(v[1]) > 0.7) v = rot(0, 0, 1);
+  return Math.atan2(v[2], v[0]);
+}
+
+/**
+ * Final resting layout: every die sits flat on the pad (y = DIE_HALF), square footprints
+ * pushed apart so they never interpenetrate, and kept inside the glass wall.
+ */
+export function resolveRestLayout(
+  xz: Array<[number, number]>,
+  yaws: number[],
+): Array<[number, number]> {
+  const out = xz.map(([x, z]) => [x, z] as [number, number]);
+  for (let iter = 0; iter < 24; iter++) {
+    let moved = false;
+    for (let a = 0; a < out.length; a++) {
+      for (let b = a + 1; b < out.length; b++) {
+        let dx = out[b][0] - out[a][0];
+        let dz = out[b][1] - out[a][1];
+        let dist = Math.hypot(dx, dz);
+        if (dist < 1e-5) {
+          dx = Math.cos(a + b);
+          dz = Math.sin(a + b);
+          dist = 1e-5;
+        }
+        const phi = Math.atan2(dz, dx);
+        const need = footprintExtent(yaws[a], phi) + footprintExtent(yaws[b], phi) + 0.002;
+        if (dist < need) {
+          const push = (need - dist) / 2;
+          const ux = dx / dist;
+          const uz = dz / dist;
+          out[a][0] -= ux * push;
+          out[a][1] -= uz * push;
+          out[b][0] += ux * push;
+          out[b][1] += uz * push;
+          moved = true;
+        }
+      }
+    }
+    for (let i = 0; i < out.length; i++) {
+      const p = out[i];
+      const r = Math.hypot(p[0], p[1]);
+      // Radial footprint of this die's square (yaw-aware) must stay inside the glass wall.
+      const maxR = DOME_INNER_RADIUS - footprintExtent(yaws[i], Math.atan2(p[1], p[0])) - 0.004;
+      if (r > maxR) {
+        p[0] *= maxR / r;
+        p[1] *= maxR / r;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  return out;
 }
 
 function slerpTuple(
@@ -94,6 +175,10 @@ export class SicBoPhysicsWorld {
   private alignTargets: AlignTarget[] | null = null;
   private alignProgress = 0;
   private callbacks: PhysicsCallbacks;
+  /** Smoothed pose-change rates per die (true motion, immune to contact-solver velocity jitter). */
+  private restLinRate = [1, 1, 1];
+  private restAngRate = [1, 1, 1];
+  private prevPose: Array<[number, number, number, number, number, number, number]> | null = null;
 
   private readonly dieMass = 1.0;
   private readonly invMass = 1.0;
@@ -144,12 +229,12 @@ export class SicBoPhysicsWorld {
     this.plateBody.addShape(plateShape);
     this.world.addBody(this.plateBody);
 
-    // Three rigid-body casino dice (DIE_SIZE = 0.56)
+    // Three rigid-body casino dice (collider = DIE_SIZE cube, matches the rounded visual mesh)
     const dieShape = new CANNON.Box(new CANNON.Vec3(DIE_HALF, DIE_HALF, DIE_HALF));
     const initialOffsets: Array<[number, number, number]> = [
-      [-0.66, DIE_HALF + 0.01, 0.34],
-      [0.66, DIE_HALF + 0.01, 0.28],
-      [0.0, DIE_HALF + 0.01, -0.64],
+      [-0.55, DIE_HALF + 0.01, 0.3],
+      [0.55, DIE_HALF + 0.01, 0.24],
+      [0.0, DIE_HALF + 0.01, -0.55],
     ];
 
     const bodies: CANNON.Body[] = [];
@@ -209,6 +294,9 @@ export class SicBoPhysicsWorld {
     this.microNudgeCooldown = 0;
     this.alignTargets = null;
     this.alignProgress = 0;
+    this.restLinRate = [1, 1, 1];
+    this.restAngRate = [1, 1, 1];
+    this.prevPose = null;
     this.phase = 'shaking';
 
     // Calm, authentic casino electromagnetic launch (vy 3..5)
@@ -216,16 +304,16 @@ export class SicBoPhysicsWorld {
       const b = this.diceBodies[i];
       b.wakeUp();
       const angle = (i / 3) * Math.PI * 2 + Math.random() * 1.1;
-      const speed = 1.5 + Math.random() * 1.8;
+      const speed = 1.3 + Math.random() * 1.5;
       b.velocity.set(
         Math.cos(angle) * speed,
-        3.0 + Math.random() * 2.0,
+        2.8 + Math.random() * 1.6,
         Math.sin(angle) * speed,
       );
       b.angularVelocity.set(
-        (Math.random() - 0.5) * 18,
-        (Math.random() - 0.5) * 18,
-        (Math.random() - 0.5) * 18,
+        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 14,
       );
     }
   }
@@ -236,36 +324,44 @@ export class SicBoPhysicsWorld {
       return;
     }
 
-    // If 4.2s timeout triggered flat-slerp recovery, smoothly slerp to closest flat face before finalizing
+    // Final flat-snap: every settle path (normal rest or 4.2 s timeout) ends here, so the
+    // dice are exactly flat on the pad BEFORE readDiceTopFace() produces the result.
     if (this.alignTargets) {
-      this.alignProgress = Math.min(1, this.alignProgress + dt / 0.18);
+      this.alignProgress = Math.min(1, this.alignProgress + dt / FLAT_ALIGN_DURATION);
+      const k = this.alignProgress;
+      const ease = k * k * (3 - 2 * k);
       const decay = Math.exp(-14 * dt);
       this.plateX *= decay;
       this.plateY *= decay;
       this.plateZ *= decay;
-      if (Math.hypot(this.plateX, this.plateY, this.plateZ) < 0.001) {
-        this.plateX = 0;
-        this.plateY = 0;
-        this.plateZ = 0;
-      }
 
       for (let i = 0; i < 3; i++) {
         const b = this.diceBodies[i];
         const tgt = this.alignTargets[i];
-        const q = slerpTuple(tgt.startQ, tgt.endQ, this.alignProgress);
+        const q = slerpTuple(tgt.startQ, tgt.endQ, ease);
         b.quaternion.set(q[0], q[1], q[2], q[3]);
+        b.position.set(
+          tgt.startPos[0] + (tgt.endPos[0] - tgt.startPos[0]) * ease,
+          tgt.startPos[1] + (tgt.endPos[1] - tgt.startPos[1]) * ease,
+          tgt.startPos[2] + (tgt.endPos[2] - tgt.startPos[2]) * ease,
+        );
         b.velocity.set(0, 0, 0);
         b.angularVelocity.set(0, 0, 0);
-        if (tgt.startY > DIE_HALF + 0.02) {
-          b.position.y = tgt.startY + (DIE_HALF - tgt.startY) * this.alignProgress;
-        }
       }
 
       if (this.alignProgress >= 1) {
+        for (let i = 0; i < 3; i++) {
+          const b = this.diceBodies[i];
+          const e = this.alignTargets[i].endQ;
+          b.quaternion.set(e[0], e[1], e[2], e[3]);
+          b.sleep();
+        }
         this.alignTargets = null;
         this.plateX = 0;
         this.plateY = 0;
         this.plateZ = 0;
+        this.plateBody.position.set(0, -0.25, 0);
+        this.plateBody.velocity.set(0, 0, 0);
         this.finalizeSettlement();
       }
       return;
@@ -283,15 +379,23 @@ export class SicBoPhysicsWorld {
       this.settleElapsed += dt;
       this.microNudgeCooldown = Math.max(0, this.microNudgeCooldown - dt);
 
+      // Rest detection from how much each die actually moved this step. Instantaneous body
+      // velocities never reach zero on a resting box (solver jitter ≈ 0.04 u/s, 0.17 rad/s),
+      // which made almost every round fall through to the 4.2 s timeout.
+      this.updateRestRates(dt);
       const allSlow = this.diceBodies.every(
-        (b) => b.velocity.length() < 0.075 && b.angularVelocity.length() < 0.16,
+        (b, i) =>
+          this.restLinRate[i] < 0.05 &&
+          this.restAngRate[i] < 0.12 &&
+          b.velocity.length() < 0.25 &&
+          b.angularVelocity.length() < 0.6,
       );
       const allFlat = this.diceBodies.every((b) => readDiceTopFace(b.quaternion).isFlat);
 
       if (allSlow && allFlat) {
         this.restStableTime += dt;
         if (this.restStableTime >= 0.32) {
-          this.finalizeSettlement();
+          this.beginFlatAlignment();
         }
       } else if (allSlow && !allFlat && this.microNudgeCooldown <= 0) {
         // Prevent any die from remaining cocked against another die or rim
@@ -307,18 +411,8 @@ export class SicBoPhysicsWorld {
           }
         }
       } else if (this.settleElapsed > 4.2) {
-        // Hard safety timeout: slerp smoothly to nearest flat orientation instead of freezing cocked
-        this.alignProgress = 0;
-        this.alignTargets = this.diceBodies.map((b) => {
-          b.velocity.set(0, 0, 0);
-          b.angularVelocity.set(0, 0, 0);
-          const flat = computeNearestFlatQuaternion(b.quaternion);
-          return {
-            startQ: [b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w],
-            endQ: [flat.x, flat.y, flat.z, flat.w],
-            startY: b.position.y,
-          };
-        });
+        // Hard safety timeout: seat every die flat on its nearest face (never freeze cocked).
+        this.beginFlatAlignment();
       } else {
         this.restStableTime = 0;
       }
@@ -355,24 +449,24 @@ export class SicBoPhysicsWorld {
       // Gentle swirling/pneumatic shaker bursts (8-12) without forced spin replenishment
       for (let i = 0; i < this.diceBodies.length; i++) {
         const b = this.diceBodies[i];
-        if (b.position.y < 0.85 && rampDown > 0.15) {
+        if (b.position.y < 0.75 && rampDown > 0.15) {
           const rx = b.position.x;
           const rz = b.position.z;
           const radialDist = Math.hypot(rx, rz) || 0.01;
           const tx = -rz / radialDist;
           const tz = rx / radialDist;
 
-          const burst = (8.0 + 4.0 * Math.abs(Math.sin(t * 17 + i * 2.1))) * rampDown;
+          const burst = (6.8 + 3.2 * Math.abs(Math.sin(t * 17 + i * 2.1))) * rampDown;
           b.applyForce(
             new CANNON.Vec3(
-              (tx * 7.5 - rx * 3.5 + (Math.random() - 0.5) * 5.0) * rampDown,
+              (tx * 6.0 - rx * 3.0 + (Math.random() - 0.5) * 4.0) * rampDown,
               burst,
-              (tz * 7.5 - rz * 3.5 + (Math.random() - 0.5) * 5.0) * rampDown,
+              (tz * 6.0 - rz * 3.0 + (Math.random() - 0.5) * 4.0) * rampDown,
             ),
             new CANNON.Vec3(
-              b.position.x + (Math.random() - 0.5) * 0.14,
-              b.position.y - 0.12,
-              b.position.z + (Math.random() - 0.5) * 0.14,
+              b.position.x + (Math.random() - 0.5) * DIE_HALF * 0.5,
+              b.position.y - DIE_HALF * 0.45,
+              b.position.z + (Math.random() - 0.5) * DIE_HALF * 0.5,
             ),
           );
         }
@@ -534,6 +628,60 @@ export class SicBoPhysicsWorld {
         }
       }
     }
+  }
+
+  /**
+   * Starts the short flat-snap to the nearest face for all three dice. Target orientation is
+   * computeNearestFlatQuaternion (the face readDiceTopFace already reports as highest), target
+   * position is resting on the pad with footprints separated and inside the dome.
+   */
+  private beginFlatAlignment(): void {
+    if (this.alignTargets) return;
+    const flats = this.diceBodies.map((b) => computeNearestFlatQuaternion(b.quaternion));
+    const yaws = flats.map((f) => flatYaw(f));
+    const layout = resolveRestLayout(
+      this.diceBodies.map((b) => [b.position.x, b.position.z] as [number, number]),
+      yaws,
+    );
+    this.alignProgress = 0;
+    this.alignTargets = this.diceBodies.map((b, i) => {
+      b.velocity.set(0, 0, 0);
+      b.angularVelocity.set(0, 0, 0);
+      const f = flats[i];
+      return {
+        startQ: [b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w],
+        endQ: [f.x, f.y, f.z, f.w],
+        startPos: [b.position.x, b.position.y, b.position.z],
+        endPos: [layout[i][0], DIE_HALF, layout[i][1]],
+      };
+    });
+  }
+
+  private updateRestRates(dt: number): void {
+    const cur = this.diceBodies.map(
+      (b) =>
+        [b.position.x, b.position.y, b.position.z, b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w] as [
+          number, number, number, number, number, number, number,
+        ],
+    );
+    if (this.prevPose && dt > 0) {
+      const k = 1 - Math.exp(-dt / 0.08);
+      for (let i = 0; i < cur.length; i++) {
+        const a = this.prevPose[i];
+        const c = cur[i];
+        const lin = Math.hypot(c[0] - a[0], c[1] - a[1], c[2] - a[2]) / dt;
+        const dot = Math.min(1, Math.abs(a[3] * c[3] + a[4] * c[4] + a[5] * c[5] + a[6] * c[6]));
+        const ang = (2 * Math.acos(dot)) / dt;
+        this.restLinRate[i] += (lin - this.restLinRate[i]) * k;
+        this.restAngRate[i] += (ang - this.restAngRate[i]) * k;
+      }
+    }
+    this.prevPose = cur;
+  }
+
+  /** True while the final flat-snap is animating (phase is still 'settling'). */
+  public isAligning(): boolean {
+    return this.alignTargets !== null;
   }
 
   private finalizeSettlement(): void {
