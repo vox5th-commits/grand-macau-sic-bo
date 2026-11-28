@@ -15,7 +15,7 @@ import {
   type ServerMessage,
   type ServerSettlementSummary,
 } from '../game/multiplayerTypes';
-import { SicBoPhysicsWorld, type ShakerPhase } from '../three/shakerPhysics';
+import { QUICK_SHAKE_DURATION, SicBoPhysicsWorld, type ShakerPhase } from '../three/shakerPhysics';
 
 const INITIAL_BANKROLL = 10000;
 
@@ -353,7 +353,7 @@ export class SicBoRoom {
     this.lastSettlement = null;
     this.activeShakerSeat = seat.seatIndex;
     this.phase = 'shaking';
-    this.physics.startShake(1.9);
+    this.physics.startShake(QUICK_SHAKE_DURATION);
     this.startPhysicsLoop();
     this.broadcastRoomState();
   }

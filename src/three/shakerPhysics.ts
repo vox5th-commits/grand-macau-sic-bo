@@ -8,8 +8,10 @@ export const DIE_HALF = DIE_SIZE / 2;
 export const DIE_CORNER_RADIUS = 0.0375;
 export const DOME_INNER_RADIUS = 2.02;
 export const DOME_CYL_HEIGHT = 1.38;
-/** Safety timeout after the motor stops. Lets a 2–4 s slam bounce rest naturally. */
-export const SETTLE_TIMEOUT = 6;
+/** Safety timeout after the motor stops. Sized so a ~5 s quick roll (shake + slam bounce) can rest naturally. */
+export const SETTLE_TIMEOUT = 8;
+/** Motor-on time for '바로 굴리기' before the slam kick. Press→settle targets a median of ~5 s. */
+export const QUICK_SHAKE_DURATION = 2.05;
 /** Starting triangle: centres more than one rotated footprint apart, inside the wall. */
 export const INITIAL_DIE_OFFSETS: ReadonlyArray<[number, number, number]> = [
   [-0.78, DIE_HALF + 0.01, 0.42],
@@ -278,10 +280,12 @@ export class SicBoPhysicsWorld {
     this.diceBodies = bodies as [CANNON.Body, CANNON.Body, CANNON.Body];
   }
 
-  public startShake(durationSeconds = 1.9): void {
+  public startShake(durationSeconds = QUICK_SHAKE_DURATION): void {
     this.holdActive = false;
-    this.shakeDuration = durationSeconds;
     this.beginShakeInternal();
+    this.shakeDuration = durationSeconds;
+    // Same slam as releasing the hold button, so a quick roll stays lively through the bounce.
+    this.pendingReleaseKick = true;
   }
 
   public beginHoldShake(): void {
@@ -485,7 +489,7 @@ export class SicBoPhysicsWorld {
     if (this.phase === 'shaking') {
       this.shakeElapsed += subDt;
       const t = this.shakeElapsed;
-      const rampDown = this.holdActive
+      const rampDown = this.holdActive || this.pendingReleaseKick
         ? 1.0
         : t > this.shakeDuration - 0.25
           ? Math.max(0, (this.shakeDuration - t) / 0.25)

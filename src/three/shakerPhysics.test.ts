@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DIE_HALF, DIE_SIZE, DOME_INNER_RADIUS, SETTLE_TIMEOUT, SicBoPhysicsWorld, resolveRestLayout } from './shakerPhysics';
+import { DIE_HALF, DIE_SIZE, DOME_INNER_RADIUS, QUICK_SHAKE_DURATION, SETTLE_TIMEOUT, SicBoPhysicsWorld, resolveRestLayout } from './shakerPhysics';
 import { readDiceTopFace } from '../game/diceOrientation';
 import type { DiceRoll } from '../game/sicboRules';
 
@@ -115,5 +115,25 @@ test('hold-shake release kick keeps dice moving then settles flat (not instantly
     world.diceBodies.forEach((b) =>
       assert.ok(Math.hypot(b.position.x, b.position.z) < DOME_INNER_RADIUS - DIE_HALF),
     );
+  }
+});
+
+test('quick roll shakes then slams and settles in about 5 seconds', () => {
+  for (let round = 0; round < 8; round++) {
+    let faces: DiceRoll | null = null;
+    const world = new SicBoPhysicsWorld({ onSettled: (f) => (faces = f) });
+    world.startShake();
+    let t = 0;
+    let stillRollingAt3s = false;
+    while (!faces && t < QUICK_SHAKE_DURATION + SETTLE_TIMEOUT + 1) {
+      world.step(DT);
+      t += DT;
+      if (t >= 3.0 && !stillRollingAt3s) stillRollingAt3s = (world.phase as string) !== 'settled';
+    }
+    assert.ok(faces, `round ${round} never settled`);
+    assert.ok(stillRollingAt3s, `round ${round} stopped too early`);
+    assert.ok(t >= 4.0, `round ${round} settled too fast (${t.toFixed(2)} s)`);
+    assert.ok(t <= QUICK_SHAKE_DURATION + SETTLE_TIMEOUT + 0.6, `round ${round} took ${t.toFixed(2)} s`);
+    assertFlatAndConsistent(world, faces!);
   }
 });

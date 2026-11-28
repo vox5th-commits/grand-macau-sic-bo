@@ -26,6 +26,7 @@ import {
   DOME_CYL_HEIGHT,
   DOME_INNER_RADIUS,
   INITIAL_DIE_OFFSETS,
+  QUICK_SHAKE_DURATION,
   SicBoPhysicsWorld,
   type ShakerPhase,
 } from '../three/shakerPhysics';
@@ -47,10 +48,10 @@ interface SicBoDomeCanvasProps {
   onDiceLivePreview?: (dice: DiceRoll) => void;
 }
 
-/** Locked close-up ('확대') after the on-screen camera/cover controls were removed. */
+/** Locked '기본' (table) view — full dome + knob, values from the pre-removal preset (already used at DIE_SIZE 0.65). */
 const LOCKED_CAMERA = {
-  pos: [0, 2.05, 3.28] as [number, number, number],
-  target: [0, 0.4, 0] as [number, number, number],
+  pos: [0, 4.75, 7.85] as [number, number, number],
+  target: [0, 1.42, 0] as [number, number, number],
 };
 
 function computeResponsiveFov(width: number, height: number): number {
@@ -168,7 +169,7 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
     }, [suspended]);
 
     useImperativeHandle(ref, () => ({
-      triggerShake: (durationSec = 1.9) => {
+      triggerShake: (durationSec = QUICK_SHAKE_DURATION) => {
         const physics = physicsRef.current;
         if (!physics) return;
         callbacksRef.current.audio.unlock();
