@@ -5,6 +5,7 @@ import {
   EyeOff,
   HelpCircle,
   LayoutGrid,
+  RefreshCw,
   RotateCcw,
   Trash2,
   Undo2,
@@ -27,6 +28,7 @@ import {
 import type { PhysicsPoseSnapshot, RoomSnapshot } from './game/multiplayerTypes';
 import { CHIP_DENOMINATIONS, type ChipValue } from './game/sicboRules';
 import { useSicBoMultiplayer } from './hooks/useSicBoMultiplayer';
+import { useSicBoSolo } from './hooks/useSicBoSolo';
 import type { ShakerPhase } from './three/shakerPhysics';
 
 type ActiveView = 'shaker' | 'table';
@@ -64,10 +66,12 @@ export default function App() {
     [audio],
   );
 
-  const mp = useSicBoMultiplayer({
-    onPoseUpdate: handlePoseUpdate,
-    onRoundSettled: handleRoundSettled,
-  });
+  // Build-time switch (vite --mode solo): the constant condition keeps hook order stable.
+  // Solo runs the same room/physics locally; multiplayer talks to the WebSocket server.
+  const mp = __SOLO__
+    ? useSicBoSolo({ onPoseUpdate: handlePoseUpdate, onRoundSettled: handleRoundSettled })
+    : useSicBoMultiplayer({ onPoseUpdate: handlePoseUpdate, onRoundSettled: handleRoundSettled });
+  const resetBalance = mp.resetBalance;
 
   const room = mp.room;
   const phase = mp.phase;
@@ -294,9 +298,17 @@ export default function App() {
       <header className="shrink-0 h-10 sm:h-12 px-2 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-2 border-b border-[#d4af37]/25 bg-[#081510] safe-t safe-x">
         <div className="flex items-center gap-2 min-w-0">
           <h1 className="font-display text-xs sm:text-base font-bold tracking-wider text-[#f5d061] whitespace-nowrap truncate">
-            <span className="sm:hidden">MACAU SIC BO</span>
+            <span className="sm:hidden">{__SOLO__ ? 'SIC BO' : 'MACAU SIC BO'}</span>
             <span className="hidden sm:inline">GRAND MACAU SIC BO</span>
           </h1>
+          {__SOLO__ && (
+            <span
+              data-testid="solo-badge"
+              className="shrink-0 rounded border border-[#d4af37]/50 bg-[#0d261c] px-1.5 py-0.5 text-[9px] font-bold tracking-widest text-[#f5d061]"
+            >
+              SOLO
+            </span>
+          )}
           <span className="hidden md:inline text-xs text-[#9cb0a6] whitespace-nowrap">
             · 8인 실시간 다이사이
           </span>
@@ -338,6 +350,23 @@ export default function App() {
 
         {/* Audio & Rules */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {resetBalance && (
+            <button
+              type="button"
+              data-testid="solo-reset-btn"
+              disabled={isRolling}
+              onClick={() => {
+                if (window.confirm('잔액을 $10,000으로 초기화할까요? (진행 중인 베팅도 취소됩니다)')) {
+                  resetBalance();
+                }
+              }}
+              aria-label="잔액 초기화"
+              title="잔액 $10,000으로 초기화"
+              className="p-2 rounded border border-white/15 bg-[#0d2219] text-[#d5e0da] hover:text-white hover:border-[#d4af37]/50 disabled:opacity-40 transition-colors"
+            >
+              <RefreshCw className="w-4 h-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={toggleMute}
@@ -359,7 +388,7 @@ export default function App() {
       </header>
 
       {/* REAL-TIME 8-PLAYER SEAT STRIP */}
-      {room && (
+      {room && !__SOLO__ && (
         <SeatStrip
           roomId={mp.roomId}
           seats={room.seats}

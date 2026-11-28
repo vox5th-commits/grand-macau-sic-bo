@@ -200,6 +200,8 @@ export function useSicBoMultiplayer({
     errorMsg,
     switchRoom,
     renamePlayer,
+    /** Solo-only (balance reset); not available when playing on the shared server. */
+    resetBalance: null as (() => void) | null,
     claimSeat: (seatIndex: number) => send({ type: 'seat:claim', seatIndex }),
     rebuy: () => send({ type: 'player:rebuy' }),
     placeBet: (betId: string, chip: number) => send({ type: 'bet:place', betId, chip }),

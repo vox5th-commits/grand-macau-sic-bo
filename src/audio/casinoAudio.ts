@@ -14,17 +14,21 @@
  * - Chip clicks, win chime: synthesized (no suitable samples).
  */
 
+// Works under any Vite `base` (e.g. GitHub Pages /grand-macau-sic-bo/).
+const BASE = import.meta.env?.BASE_URL ?? '/';
+const u = (name: string) => `${BASE}sounds/${name}`;
+
 const SAMPLE_URLS = {
-  shakeLoopA: '/sounds/shaker_loop.wav',
-  shakeLoopB: '/sounds/shaker_loop_alt.wav',
-  hit1: '/sounds/dice_hit_1.wav',
-  hit2: '/sounds/dice_hit_2.wav',
-  hit3: '/sounds/dice_hit_3.wav',
-  hit4: '/sounds/dice_hit_4.wav',
-  thud1: '/sounds/plate_thud_1.wav',
-  thud2: '/sounds/plate_thud_2.wav',
-  thud3: '/sounds/plate_thud_3.wav',
-  settleRoll: '/sounds/dice_roll_short.wav',
+  shakeLoopA: u('shaker_loop.wav'),
+  shakeLoopB: u('shaker_loop_alt.wav'),
+  hit1: u('dice_hit_1.wav'),
+  hit2: u('dice_hit_2.wav'),
+  hit3: u('dice_hit_3.wav'),
+  hit4: u('dice_hit_4.wav'),
+  thud1: u('plate_thud_1.wav'),
+  thud2: u('plate_thud_2.wav'),
+  thud3: u('plate_thud_3.wav'),
+  settleRoll: u('dice_roll_short.wav'),
 } as const;
 
 type SampleKey = keyof typeof SAMPLE_URLS;

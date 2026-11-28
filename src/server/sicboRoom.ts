@@ -207,6 +207,24 @@ export class SicBoRoom {
     this.broadcastRoomState();
   }
 
+  /**
+   * Solo-mode helper (never called by the multiplayer server): restore a saved balance or
+   * reset to the starting bankroll. Open bets are dropped; ignored while dice are rolling.
+   */
+  public setBankroll(playerId: string, amount: number): void {
+    if (this.isRolling()) return;
+    const seat = this.getSeat(playerId);
+    if (!seat || !Number.isFinite(amount)) return;
+    seat.bankroll = Math.max(0, Math.round(amount));
+    seat.bets = {};
+    seat.lastBets = {};
+    seat.betHistory = [];
+    seat.lastReturn = 0;
+    this.broadcastRoomState();
+  }
+
+  public static readonly STARTING_BANKROLL = INITIAL_BANKROLL;
+
   public placeBet(playerId: string, betId: string, chip: number): void {
     if (this.isRolling()) return;
     if (!BET_MAP[betId]) return;
