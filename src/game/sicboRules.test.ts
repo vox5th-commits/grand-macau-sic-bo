@@ -121,8 +121,8 @@ test('SicBoPhysicsWorld keeps all 3 dice inside the transparent dome and settles
   sim.startShake(1.4);
   let maxHeightObserved = 0;
 
-  // Simulate up to 7 seconds at 60Hz
-  for (let frame = 0; frame < 420; frame++) {
+  // Simulate up to 12 seconds at 60Hz (quick roll is shake + slam bounce ≈ 5 s)
+  for (let frame = 0; frame < 720; frame++) {
     sim.step(1 / 60);
     for (const b of sim.diceBodies) {
       const r = Math.hypot(b.position.x, b.position.z);
