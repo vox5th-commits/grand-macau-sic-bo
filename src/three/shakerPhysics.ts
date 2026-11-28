@@ -2,11 +2,20 @@ import * as CANNON from 'cannon-es';
 import { computeNearestFlatQuaternion, readDiceTopFace } from '../game/diceOrientation';
 import type { DiceRoll } from '../game/sicboRules';
 
-export const DIE_SIZE = 0.52;
+export const DIE_SIZE = 0.65;
 export const DIE_HALF = DIE_SIZE / 2;
-export const DIE_CORNER_RADIUS = 0.03;
+/** Rounded-corner radius; scaled from 0.03 at DIE_SIZE 0.52. */
+export const DIE_CORNER_RADIUS = 0.0375;
 export const DOME_INNER_RADIUS = 2.02;
 export const DOME_CYL_HEIGHT = 1.38;
+/** Safety timeout after the motor stops. Lets a 2–4 s slam bounce rest naturally. */
+export const SETTLE_TIMEOUT = 6;
+/** Starting triangle: centres more than one rotated footprint apart, inside the wall. */
+export const INITIAL_DIE_OFFSETS: ReadonlyArray<[number, number, number]> = [
+  [-0.78, DIE_HALF + 0.01, 0.42],
+  [0.78, DIE_HALF + 0.01, 0.32],
+  [0.0, DIE_HALF + 0.01, -0.78],
+];
 
 export type ShakerPhase = 'idle' | 'shaking' | 'settling' | 'settled';
 
@@ -179,6 +188,13 @@ export class SicBoPhysicsWorld {
   private restLinRate = [1, 1, 1];
   private restAngRate = [1, 1, 1];
   private prevPose: Array<[number, number, number, number, number, number, number]> | null = null;
+  private pendingReleaseKick = false;
+  private slamBoost = 0;
+  /** True when the most recent settle was forced by SETTLE_TIMEOUT rather than rest. */
+  public lastSettleWasTimeout = false;
+  private readonly plateContact: CANNON.ContactMaterial;
+  private static readonly PLATE_RESTITUTION = 0.28;
+  private static readonly SLAM_PLATE_RESTITUTION = 0.5;
 
   private readonly dieMass = 1.0;
   private readonly invMass = 1.0;
@@ -209,14 +225,13 @@ export class SicBoPhysicsWorld {
       }),
     );
 
-    this.world.addContactMaterial(
-      new CANNON.ContactMaterial(diceMat, plateMat, {
-        friction: 0.7,
-        restitution: 0.28,
-        contactEquationStiffness: 1e7,
-        contactEquationRelaxation: 3,
-      }),
-    );
+    this.plateContact = new CANNON.ContactMaterial(diceMat, plateMat, {
+      friction: 0.7,
+      restitution: SicBoPhysicsWorld.PLATE_RESTITUTION,
+      contactEquationStiffness: 1e7,
+      contactEquationRelaxation: 3,
+    });
+    this.world.addContactMaterial(this.plateContact);
 
     // Vibrating circular shaker plate
     const plateShape = new CANNON.Cylinder(DOME_INNER_RADIUS + 0.3, DOME_INNER_RADIUS + 0.3, 0.5, 24);
@@ -231,15 +246,9 @@ export class SicBoPhysicsWorld {
 
     // Three rigid-body casino dice (collider = DIE_SIZE cube, matches the rounded visual mesh)
     const dieShape = new CANNON.Box(new CANNON.Vec3(DIE_HALF, DIE_HALF, DIE_HALF));
-    const initialOffsets: Array<[number, number, number]> = [
-      [-0.62, DIE_HALF + 0.01, 0.34],
-      [0.62, DIE_HALF + 0.01, 0.26],
-      [0.0, DIE_HALF + 0.01, -0.62],
-    ];
-
     const bodies: CANNON.Body[] = [];
     for (let i = 0; i < 3; i++) {
-      const [ix, iy, iz] = initialOffsets[i];
+      const [ix, iy, iz] = INITIAL_DIE_OFFSETS[i];
       const body = new CANNON.Body({
         mass: this.dieMass,
         material: diceMat,
@@ -282,9 +291,44 @@ export class SicBoPhysicsWorld {
   }
 
   public releaseHoldShake(minShakeSeconds = 1.15): void {
-    if (this.phase !== 'shaking') return;
+    if (this.phase !== 'shaking' || !this.holdActive) return;
     this.holdActive = false;
-    this.shakeDuration = Math.max(minShakeSeconds, this.shakeElapsed + 0.18);
+    if (this.shakeElapsed >= minShakeSeconds) {
+      this.applyReleaseKick();
+      this.shakeDuration = this.shakeElapsed;
+    } else {
+      this.pendingReleaseKick = true;
+      this.shakeDuration = minShakeSeconds;
+    }
+  }
+
+  /**
+   * Final slam of the shaker: a strong upward + random lateral impulse and a random
+   * angular velocity, so the dice bounce off the glass and pad a few times before resting.
+   */
+  private applyReleaseKick(): void {
+    this.slamBoost = 1.35;
+    this.plateContact.restitution = SicBoPhysicsWorld.SLAM_PLATE_RESTITUTION;
+    this.plateY = 0.07;
+    this.plateBody.position.set(this.plateX, this.plateY - 0.25, this.plateZ);
+    this.plateBody.velocity.set(0, 3.5, 0);
+
+    for (let i = 0; i < this.diceBodies.length; i++) {
+      const b = this.diceBodies[i];
+      b.wakeUp();
+      const angle = (i / 3) * Math.PI * 2 + (Math.random() - 0.5) * 1.6;
+      const lateral = 5.2 + Math.random() * 3.6;
+      b.velocity.set(
+        Math.cos(angle) * lateral,
+        8.8 + Math.random() * 3.4,
+        Math.sin(angle) * lateral,
+      );
+      b.angularVelocity.set(
+        (Math.random() - 0.5) * 26,
+        (Math.random() - 0.5) * 20,
+        (Math.random() - 0.5) * 26,
+      );
+    }
   }
 
   private beginShakeInternal(): void {
@@ -297,6 +341,10 @@ export class SicBoPhysicsWorld {
     this.restLinRate = [1, 1, 1];
     this.restAngRate = [1, 1, 1];
     this.prevPose = null;
+    this.pendingReleaseKick = false;
+    this.slamBoost = 0;
+    this.lastSettleWasTimeout = false;
+    this.plateContact.restitution = SicBoPhysicsWorld.PLATE_RESTITUTION;
     this.phase = 'shaking';
 
     // Calm, authentic casino electromagnetic launch (vy 3..5)
@@ -324,13 +372,14 @@ export class SicBoPhysicsWorld {
       return;
     }
 
-    // If the 4.2 s safety timeout already elapsed, start the flat-snap immediately
+    // If the safety timeout already elapsed, start the flat-snap immediately
     // (do not integrate another physics frame that could tumble a cocked die first).
-    if (this.phase === 'settling' && !this.alignTargets && this.settleElapsed > 4.2) {
+    if (this.phase === 'settling' && !this.alignTargets && this.settleElapsed > SETTLE_TIMEOUT) {
+      this.lastSettleWasTimeout = true;
       this.beginFlatAlignment();
     }
 
-    // Final flat-snap: every settle path (normal rest or 4.2 s timeout) ends here, so the
+    // Final flat-snap: every settle path (normal rest or safety timeout) ends here, so the
     // dice are exactly flat on the pad BEFORE readDiceTopFace() produces the result.
     if (this.alignTargets) {
       this.alignProgress = Math.min(1, this.alignProgress + dt / FLAT_ALIGN_DURATION);
@@ -384,6 +433,12 @@ export class SicBoPhysicsWorld {
     if (this.phase === 'settling') {
       this.settleElapsed += dt;
       this.microNudgeCooldown = Math.max(0, this.microNudgeCooldown - dt);
+      if (this.slamBoost > 0) {
+        this.slamBoost = Math.max(0, this.slamBoost - dt);
+        if (this.slamBoost === 0) {
+          this.plateContact.restitution = SicBoPhysicsWorld.PLATE_RESTITUTION;
+        }
+      }
 
       // Rest detection from how much each die actually moved this step. Instantaneous body
       // velocities never reach zero on a resting box (solver jitter ≈ 0.04 u/s, 0.17 rad/s),
@@ -416,8 +471,9 @@ export class SicBoPhysicsWorld {
             b.angularVelocity.z += (Math.random() - 0.5) * 6;
           }
         }
-      } else if (this.settleElapsed > 4.2) {
+      } else if (this.settleElapsed > SETTLE_TIMEOUT) {
         // Hard safety timeout: seat every die flat on its nearest face (never freeze cocked).
+        this.lastSettleWasTimeout = true;
         this.beginFlatAlignment();
       } else {
         this.restStableTime = 0;
@@ -479,6 +535,10 @@ export class SicBoPhysicsWorld {
       }
 
       if (!this.holdActive && this.shakeElapsed >= this.shakeDuration) {
+        if (this.pendingReleaseKick) {
+          this.applyReleaseKick();
+          this.pendingReleaseKick = false;
+        }
         this.phase = 'settling';
       }
     } else {
@@ -517,7 +577,7 @@ export class SicBoPhysicsWorld {
     const vel = body.velocity;
     const ang = body.angularVelocity;
 
-    const eGlass = this.phase === 'shaking' ? 0.35 : 0.25;
+    const eGlass = this.slamBoost > 0 ? 0.52 : this.phase === 'shaking' ? 0.35 : 0.25;
     const muGlass = 0.24;
 
     for (let c = 0; c < LOCAL_CORNERS.length; c++) {
@@ -545,7 +605,7 @@ export class SicBoPhysicsWorld {
         const pen = minCornerY - wy;
         pos.y += pen;
         if (vel.y < 0) {
-          vel.y = -vel.y * 0.28;
+          vel.y = -vel.y * (this.slamBoost > 0 ? 0.48 : 0.28);
         }
       }
 

@@ -25,6 +25,7 @@ import {
   DIE_SIZE,
   DOME_CYL_HEIGHT,
   DOME_INNER_RADIUS,
+  INITIAL_DIE_OFFSETS,
   SicBoPhysicsWorld,
   type ShakerPhase,
 } from '../three/shakerPhysics';
@@ -53,10 +54,10 @@ const CAMERA_PRESETS: Record<
   CameraPreset,
   { pos: [number, number, number]; target: [number, number, number] }
 > = {
-  // Re-framed for the smaller (0.42) casino dice so they still read clearly.
+  // Re-framed for the 0.65 casino dice so a close-up still shows all three in frame.
   table: { pos: [0, 4.75, 7.85], target: [0, 1.42, 0] }, // full dome + knob in frame
-  closeup: { pos: [0, 1.85, 3.05], target: [0, 0.32, 0] },
-  overhead: { pos: [0, 6.1, 1.85], target: [0, 0.4, 0] },
+  closeup: { pos: [0, 2.05, 3.28], target: [0, 0.4, 0] },
+  overhead: { pos: [0, 6.1, 1.85], target: [0, 0.42, 0] },
 };
 
 function computeResponsiveFov(width: number, height: number): number {
@@ -164,11 +165,9 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       plateX: 0,
       plateY: 0,
       plateZ: 0,
-      dice: [
-        { p: new THREE.Vector3(-0.62, DIE_HALF + 0.01, 0.34), q: new THREE.Quaternion(), v: new THREE.Vector3() },
-        { p: new THREE.Vector3(0.62, DIE_HALF + 0.01, 0.26), q: new THREE.Quaternion(), v: new THREE.Vector3() },
-        { p: new THREE.Vector3(0, DIE_HALF + 0.01, -0.62), q: new THREE.Quaternion(), v: new THREE.Vector3() },
-      ],
+      dice: INITIAL_DIE_OFFSETS.map(
+        ([x, y, z]) => ({ p: new THREE.Vector3(x, y, z), q: new THREE.Quaternion(), v: new THREE.Vector3() }),
+      ),
       pairClosing: [0, 0, 0],
       lastPoseAt: 0,
     });
@@ -736,7 +735,7 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       coverGroup.visible = false;
       shakerGroup.add(coverGroup);
 
-      // 3. Three Precision Casino Dice (0.52, 8 segments, 0.03 radius) + Tighter Darker Contact Shadows
+      // 3. Three Precision Casino Dice (0.65, 8 segments, 0.0375 radius) + Contact Shadows
       const dieGeo = new RoundedBoxGeometry(
         DIE_SIZE,
         DIE_SIZE,
@@ -786,9 +785,9 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
         composer.addPass(renderPass);
 
         ssaoPass = new SSAOPass(scene, camera, width, height);
-        ssaoPass.kernelRadius = 0.4; // scaled with the 0.52 dice
+        ssaoPass.kernelRadius = 0.5; // scaled with the 0.65 dice
         ssaoPass.minDistance = 0.001;
-        ssaoPass.maxDistance = 0.08;
+        ssaoPass.maxDistance = 0.10;
         composer.addPass(ssaoPass);
 
         bloomPass = new UnrealBloomPass(
