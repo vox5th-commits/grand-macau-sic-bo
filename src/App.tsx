@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Dices,
-  Eye,
-  EyeOff,
   HelpCircle,
   LayoutGrid,
   RefreshCw,
@@ -20,11 +18,7 @@ import {
   SicBoBettingTable,
   type OtherSeatBetMarker,
 } from './components/SicBoBettingTable';
-import {
-  SicBoDomeCanvas,
-  type CameraPreset,
-  type SicBoDomeHandle,
-} from './components/SicBoDomeCanvas';
+import { SicBoDomeCanvas, type SicBoDomeHandle } from './components/SicBoDomeCanvas';
 import type { PhysicsPoseSnapshot, RoomSnapshot } from './game/multiplayerTypes';
 import { CHIP_DENOMINATIONS, type ChipValue } from './game/sicboRules';
 import { useSicBoMultiplayer } from './hooks/useSicBoMultiplayer';
@@ -58,8 +52,6 @@ export default function App() {
   const canvasSuspended = activeView === 'table' && !landscapeSplit;
   const [selectedChip, setSelectedChip] = useState<ChipValue>(100);
   const [isHoldingShake, setIsHoldingShake] = useState<boolean>(false);
-  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('table');
-  const [coverMode, setCoverMode] = useState<boolean>(false);
   const [muted, setMuted] = useState<boolean>(false);
   const [rulesOpen, setRulesOpen] = useState<boolean>(false);
 
@@ -286,12 +278,6 @@ export default function App() {
         }
       } else if (e.key === 'm' || e.key === 'M') {
         toggleMute();
-      } else if (e.key === '1') {
-        setCameraPreset('table');
-      } else if (e.key === '2') {
-        setCameraPreset('closeup');
-      } else if (e.key === '3') {
-        setCameraPreset('overhead');
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -482,51 +468,12 @@ export default function App() {
         >
           <SicBoDomeCanvas
             ref={domeRef}
-            cameraPreset={cameraPreset}
-            coverMode={coverMode}
             remoteSynced
             suspended={canvasSuspended}
             audio={audio}
             onPhaseChange={() => {}}
             onSettled={() => {}}
           />
-
-          {/* Camera & Cover Floating Controls (Top-Left) */}
-          <div className={`absolute top-1.5 left-1.5 sm:top-2.5 sm:left-2.5 z-10 flex flex-wrap items-center gap-1 ${activeView !== 'shaker' ? 'max-md:hidden' : ''}`}>
-            <div className="flex items-center bg-[#06140f]/90 rounded-md p-0.5 border border-[#d4af37]/30">
-              {(['table', 'closeup', 'overhead'] as const).map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => {
-                    setCameraPreset(preset);
-                    domeRef.current?.setCameraPreset(preset);
-                  }}
-                  className={`px-2.5 py-1.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
-                    cameraPreset === preset
-                      ? 'bg-[#d4af37] text-[#08120e] font-semibold'
-                      : 'text-[#b6c5bd] hover:text-white'
-                  }`}
-                >
-                  {preset === 'closeup' ? '확대' : preset === 'overhead' ? '위' : '기본'}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setCoverMode((c) => !c)}
-              aria-label={coverMode ? 'Switch to clear dome' : 'Switch to pro cover'}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-medium border transition-colors whitespace-nowrap ${
-                coverMode
-                  ? 'border-[#d4af37] bg-[#0d241b]/95 text-[#f5d061]'
-                  : 'border-[#d4af37]/30 bg-[#06140f]/90 text-[#d5e0da] hover:border-[#d4af37]/60'
-              }`}
-            >
-              {coverMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              <span>{coverMode ? '가림막' : '투명 돔'}</span>
-            </button>
-          </div>
 
           {/* Settled Result Card (Top-Right) */}
           {lastSettlement && phase === 'settled' && (

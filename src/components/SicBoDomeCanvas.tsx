@@ -30,19 +30,14 @@ import {
   type ShakerPhase,
 } from '../three/shakerPhysics';
 
-export type CameraPreset = 'table' | 'closeup' | 'overhead';
-
 export interface SicBoDomeHandle {
   triggerShake: (durationSec?: number) => void;
   beginHoldShake: () => void;
   endHoldShake: () => void;
   applyRemotePose: (phase: ShakerPhase, pose: PhysicsPoseSnapshot) => void;
-  setCameraPreset: (preset: CameraPreset) => void;
 }
 
 interface SicBoDomeCanvasProps {
-  cameraPreset: CameraPreset;
-  coverMode: boolean;
   remoteSynced?: boolean;
   /** Skip the WebGL rAF loop while the canvas is hidden (portrait betting tab). */
   suspended?: boolean;
@@ -52,14 +47,10 @@ interface SicBoDomeCanvasProps {
   onDiceLivePreview?: (dice: DiceRoll) => void;
 }
 
-const CAMERA_PRESETS: Record<
-  CameraPreset,
-  { pos: [number, number, number]; target: [number, number, number] }
-> = {
-  // Re-framed for the 0.65 casino dice so a close-up still shows all three in frame.
-  table: { pos: [0, 4.75, 7.85], target: [0, 1.42, 0] }, // full dome + knob in frame
-  closeup: { pos: [0, 2.05, 3.28], target: [0, 0.4, 0] },
-  overhead: { pos: [0, 6.1, 1.85], target: [0, 0.42, 0] },
+/** Locked close-up ('확대') after the on-screen camera/cover controls were removed. */
+const LOCKED_CAMERA = {
+  pos: [0, 2.05, 3.28] as [number, number, number],
+  target: [0, 0.4, 0] as [number, number, number],
 };
 
 function computeResponsiveFov(width: number, height: number): number {
@@ -115,10 +106,6 @@ function createRadialShadowTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
-// Pre-allocated scratch math objects for zero-GC render loop
-const _camGoalPos = new THREE.Vector3();
-const _camGoalTarget = new THREE.Vector3();
-
 interface RemoteTargetState {
   active: boolean;
   phase: ShakerPhase;
@@ -142,7 +129,7 @@ const _nv = new THREE.Vector3();
 
 export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>(
   function SicBoDomeCanvas(
-    { cameraPreset, coverMode, remoteSynced = false, suspended = false, audio, onPhaseChange, onSettled, onDiceLivePreview },
+    { remoteSynced = false, suspended = false, audio, onPhaseChange, onSettled, onDiceLivePreview },
     ref,
   ) {
     const mountRef = useRef<HTMLDivElement | null>(null);
@@ -154,9 +141,6 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       audio,
     });
     callbacksRef.current = { onPhaseChange, onSettled, onDiceLivePreview, audio };
-
-    const coverModeRef = useRef(coverMode);
-    coverModeRef.current = coverMode;
 
     const remoteSyncedRef = useRef(remoteSynced);
     remoteSyncedRef.current = remoteSynced;
@@ -182,10 +166,6 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
     useEffect(() => {
       if (!suspended) requestWakeRef.current();
     }, [suspended]);
-    const cameraPresetTargetRef = useRef<{
-      active: boolean;
-      preset: CameraPreset;
-    }>({ active: false, preset: cameraPreset });
 
     useImperativeHandle(ref, () => ({
       triggerShake: (durationSec = 1.9) => {
@@ -286,20 +266,7 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
 
         requestWakeRef.current();
       },
-      setCameraPreset: (preset: CameraPreset) => {
-        cameraPresetTargetRef.current = { active: true, preset };
-        requestWakeRef.current();
-      },
     }));
-
-    useEffect(() => {
-      cameraPresetTargetRef.current = { active: true, preset: cameraPreset };
-      requestWakeRef.current();
-    }, [cameraPreset]);
-
-    useEffect(() => {
-      requestWakeRef.current();
-    }, [coverMode]);
 
     useEffect(() => {
       const container = mountRef.current;
@@ -385,11 +352,10 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
         0.1,
         80,
       );
-      const initialPreset = CAMERA_PRESETS[cameraPresetTargetRef.current.preset];
-      camera.position.set(...initialPreset.pos);
+      camera.position.set(...LOCKED_CAMERA.pos);
 
       const controls = new OrbitControls(camera, renderer.domElement);
-      controls.target.set(...initialPreset.target);
+      controls.target.set(...LOCKED_CAMERA.target);
       controls.enablePan = false;
       controls.enableDamping = !isSoftwareGl;
       controls.dampingFactor = 0.08;
@@ -710,39 +676,6 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       finialMesh.castShadow = true;
       shakerGroup.add(finialMesh);
 
-      // Part I: Optional Retractable Pro Cloche Cover (stays lowered through shaking & settling; lifts after settled)
-      const coverProfile: THREE.Vector2[] = [];
-      coverProfile.push(new THREE.Vector2(2.17, 0.04));
-      coverProfile.push(new THREE.Vector2(2.17, DOME_CYL_HEIGHT));
-      for (let i = 1; i <= 18; i++) {
-        const theta = (i / 18) * (Math.PI / 2);
-        coverProfile.push(
-          new THREE.Vector2(
-            Math.max(0.001, Math.cos(theta) * 2.17),
-            DOME_CYL_HEIGHT + Math.sin(theta) * 2.17,
-          ),
-        );
-      }
-      const coverGeo = new THREE.LatheGeometry(coverProfile, 48);
-      const coverMat = new THREE.MeshPhysicalMaterial({
-        color: 0x101318,
-        metalness: 0.35,
-        roughness: 0.28,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.15,
-        side: THREE.DoubleSide,
-      });
-      const coverMesh = new THREE.Mesh(coverGeo, coverMat);
-      const coverRimGeo = new THREE.TorusGeometry(2.17, 0.04, 12, 48);
-      const coverRim = new THREE.Mesh(coverRimGeo, brushedBrassMat);
-      coverRim.rotation.x = Math.PI / 2;
-      coverRim.position.y = 0.04;
-      const coverGroup = new THREE.Group();
-      coverGroup.add(coverMesh, coverRim);
-      coverGroup.position.y = 7.5;
-      coverGroup.visible = false;
-      shakerGroup.add(coverGroup);
-
       // 3. Three Precision Casino Dice (0.65, 8 segments, 0.0375 radius) + Contact Shadows
       const dieGeo = new RoundedBoxGeometry(
         DIE_SIZE,
@@ -902,7 +835,6 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       let loopRunning = false;
       let lastTime = performance.now();
       let livePreviewTimer = 0;
-      let coverY = 7.5;
       let localAcc = 0;
       let shakeEnv = 0;
 
@@ -976,32 +908,6 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
           shakeEnv = 0;
         }
 
-        // Cover remains lowered through shaking AND settling, only lifting after settled
-        const wantCovered =
-          coverModeRef.current &&
-          (activePhase === 'shaking' || activePhase === 'settling');
-        const targetCoverY = wantCovered ? 0 : 7.5;
-        coverY = THREE.MathUtils.damp(coverY, targetCoverY, 9.5, frameDt);
-        coverGroup.position.y = coverY;
-        coverGroup.visible = coverY < 7.2;
-
-        if (cameraPresetTargetRef.current.active) {
-          const presetData = CAMERA_PRESETS[cameraPresetTargetRef.current.preset];
-          _camGoalPos.set(...presetData.pos);
-          _camGoalTarget.set(...presetData.target);
-          const alpha = 1 - Math.exp(-7.5 * frameDt);
-          camera.position.lerp(_camGoalPos, alpha);
-          controls.target.lerp(_camGoalTarget, alpha);
-          if (
-            camera.position.distanceTo(_camGoalPos) < 0.02 &&
-            controls.target.distanceTo(_camGoalTarget) < 0.02
-          ) {
-            camera.position.copy(_camGoalPos);
-            controls.target.copy(_camGoalTarget);
-            cameraPresetTargetRef.current.active = false;
-          }
-        }
-
         const controlsChanged = controls.update();
         const remoteDelta = syncTransforms(frameDt);
         renderScene();
@@ -1010,8 +916,6 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
           activePhase === 'shaking' ||
           activePhase === 'settling' ||
           remoteDelta > 0.004 ||
-          cameraPresetTargetRef.current.active ||
-          Math.abs(coverY - targetCoverY) > 0.03 ||
           Boolean(controlsChanged);
 
         if (needsContinuous) {
@@ -1038,7 +942,6 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       requestWakeRef.current = wakeLoop;
 
       const handleControlStart = () => {
-        cameraPresetTargetRef.current.active = false;
         wakeLoop();
       };
       const handleControlChange = () => {
@@ -1112,9 +1015,6 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
         glassMat.dispose();
         crownSeatGeo.dispose();
         finialGeo.dispose();
-        coverGeo.dispose();
-        coverMat.dispose();
-        coverRimGeo.dispose();
         dieGeo.dispose();
         shadowGeo.dispose();
         shadowMat.dispose();
