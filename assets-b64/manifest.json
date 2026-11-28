@@ -1,0 +1,13 @@
+{
+  "sounds/dice_hit_1.wav": "5169288ebe0c37dacfe23806fb3039281f61959704f35d2571e8afd83b8c0906",
+  "sounds/dice_hit_2.wav": "1180aa5a66d0d1137c0a140efb5a9b963ae075a867df061cf1be5c69364c1c9f",
+  "sounds/dice_hit_3.wav": "902d33cccf337eea7dba9197b4859de744c36327dc58b7119a8f67d1bea22553",
+  "sounds/dice_hit_4.wav": "443d0aa8d40389156376513be5f6b4999452d74c0be3dae50be3eb5b6ae2692c",
+  "sounds/dice_roll_short.wav": "5b3555966bc148620de12c2373ac018abc906875663fb2e8c149e5c8e4129184",
+  "sounds/plate_thud_1.wav": "1c7f39170335ec34836118871778e1370a5eb36bdae1f54523625bfeea6318dd",
+  "sounds/plate_thud_2.wav": "a4e59891ddd5d2a9e8120598d58e60f8d54ef234bdccf5ec8261f5be4a1d77db",
+  "sounds/plate_thud_3.wav": "463faefce2074353b83bc0c948a257df87ce295d96d96b30b6375d7feebccbf1",
+  "sounds/shaker_loop.wav": "9a0436ce77f99eb041ce68287e90704e6b0b24b849ede1a8414f5d133efe5e73",
+  "sounds/shaker_loop_alt.wav": "02b52a181c0d8d6f2c0f3520e06ec8acd362ac845d8fb52626ac29e6dc6e015a",
+  "hdr/casino_studio_2k.hdr": "f6ce736bce6f8f1a72cfa70afae39dc506b586efe02edfc93d4e413cc58b1d96"
+}
