@@ -8,12 +8,12 @@ export const DIE_HALF = DIE_SIZE / 2;
 export const DIE_CORNER_RADIUS = 0.0375;
 export const DOME_INNER_RADIUS = 2.02;
 export const DOME_CYL_HEIGHT = 1.38;
-/** Safety timeout after the motor stops. Sized so a ~7 s quick roll (shake + long slam bounce) can rest naturally. */
+/** Safety timeout after the motor stops, so a ~6–7 s quick roll can rest naturally. */
 export const SETTLE_TIMEOUT = 10;
-/** Motor-on time for '바로 굴리기' before the slam kick. Press→settle targets a median of ~7 s. */
-export const QUICK_SHAKE_DURATION = 3.0;
-/** How long elevated restitution and low damping last after the slam kick. */
-export const SLAM_BOOST_DURATION = 3.25;
+/** Motor-on time for '바로 굴리기', including a short end fade. Press→settle targets a median of ~6–7 s. */
+export const QUICK_SHAKE_DURATION = 4.7;
+/** How long the plate vibration eases off at the end of a shake (hold release or quick roll). */
+export const MOTOR_FADE_DURATION = 0.45;
 /** Starting triangle: centres more than one rotated footprint apart, inside the wall. */
 export const INITIAL_DIE_OFFSETS: ReadonlyArray<[number, number, number]> = [
   [-0.78, DIE_HALF + 0.01, 0.42],
@@ -215,8 +215,6 @@ export class SicBoPhysicsWorld {
   private restLinRate = [1, 1, 1];
   private restAngRate = [1, 1, 1];
   private prevPose: Array<[number, number, number, number, number, number, number]> | null = null;
-  private pendingReleaseKick = false;
-  private slamBoost = 0;
   /** True when the most recent settle was forced by SETTLE_TIMEOUT rather than rest. */
   public lastSettleWasTimeout = false;
   private simTime = 0;
@@ -228,17 +226,16 @@ export class SicBoPhysicsWorld {
   };
   private readonly plateContact: CANNON.ContactMaterial;
   private readonly diceContact: CANNON.ContactMaterial;
-  private static readonly PLATE_RESTITUTION = 0.28;
-  private static readonly SLAM_PLATE_RESTITUTION = 0.66;
+  /** Felt-pad bounce, raised 50% from 0.28 so dice hop consistently without a final slam. */
+  private static readonly PLATE_RESTITUTION = 0.42;
   private static readonly DICE_RESTITUTION = 0.32;
-  private static readonly SLAM_DICE_RESTITUTION = 0.55;
   private static readonly NORMAL_LIN_DAMP = 0.06;
   private static readonly NORMAL_ANG_DAMP = 0.08;
-  private static readonly SLAM_LIN_DAMP = 0.02;
-  private static readonly SLAM_ANG_DAMP = 0.03;
-  /** After the lively bounce window, slightly higher damping helps stragglers rest before the timeout. */
-  private static readonly SETTLE_LIN_DAMP = 0.11;
-  private static readonly SETTLE_ANG_DAMP = 0.14;
+  /** Slightly higher damping once the motor has faded, so 0.42 pad bounce still comes to rest. */
+  private static readonly SETTLE_LIN_DAMP = 0.14;
+  private static readonly SETTLE_ANG_DAMP = 0.18;
+  /** Analytical floor containment matches the plate contact restitution. */
+  private static readonly FLOOR_BOUNCE = 0.42;
 
   private readonly dieMass = 1.0;
   private readonly invMass = 1.0;
@@ -331,8 +328,6 @@ export class SicBoPhysicsWorld {
     this.holdActive = false;
     this.beginShakeInternal();
     this.shakeDuration = durationSeconds;
-    // Same slam as releasing the hold button, so a quick roll stays lively through the bounce.
-    this.pendingReleaseKick = true;
   }
 
   public beginHoldShake(): void {
@@ -344,44 +339,9 @@ export class SicBoPhysicsWorld {
   public releaseHoldShake(minShakeSeconds = 1.15): void {
     if (this.phase !== 'shaking' || !this.holdActive) return;
     this.holdActive = false;
-    if (this.shakeElapsed >= minShakeSeconds) {
-      this.applyReleaseKick();
-      this.shakeDuration = this.shakeElapsed;
-    } else {
-      this.pendingReleaseKick = true;
-      this.shakeDuration = minShakeSeconds;
-    }
-  }
-
-  /**
-   * Final slam of the shaker: a strong upward + random lateral impulse and a random
-   * angular velocity, so the dice bounce off the glass and pad a few times before resting.
-   */
-  private applyReleaseKick(): void {
-    this.slamBoost = SLAM_BOOST_DURATION;
-    this.plateContact.restitution = SicBoPhysicsWorld.SLAM_PLATE_RESTITUTION;
-    this.diceContact.restitution = SicBoPhysicsWorld.SLAM_DICE_RESTITUTION;
-    this.setDiceDamping(SicBoPhysicsWorld.SLAM_LIN_DAMP, SicBoPhysicsWorld.SLAM_ANG_DAMP);
-    this.plateY = 0.08;
-    this.plateBody.position.set(this.plateX, this.plateY - 0.25, this.plateZ);
-    this.plateBody.velocity.set(0, 4.0, 0);
-
-    for (let i = 0; i < this.diceBodies.length; i++) {
-      const b = this.diceBodies[i];
-      b.wakeUp();
-      const angle = (i / 3) * Math.PI * 2 + (Math.random() - 0.5) * 1.6;
-      const lateral = 6.0 + Math.random() * 3.8;
-      b.velocity.set(
-        Math.cos(angle) * lateral,
-        10.2 + Math.random() * 3.4,
-        Math.sin(angle) * lateral,
-      );
-      b.angularVelocity.set(
-        (Math.random() - 0.5) * 32,
-        (Math.random() - 0.5) * 24,
-        (Math.random() - 0.5) * 32,
-      );
-    }
+    const remaining = Math.max(0, minShakeSeconds - this.shakeElapsed);
+    // No extra impulse: the motor eases off like a real shaker, then dice bounce on the pad.
+    this.shakeDuration = this.shakeElapsed + remaining + MOTOR_FADE_DURATION;
   }
 
   private setDiceDamping(lin: number, ang: number): void {
@@ -389,12 +349,6 @@ export class SicBoPhysicsWorld {
       b.linearDamping = lin;
       b.angularDamping = ang;
     }
-  }
-
-  private endSlamBoost(): void {
-    this.plateContact.restitution = SicBoPhysicsWorld.PLATE_RESTITUTION;
-    this.diceContact.restitution = SicBoPhysicsWorld.DICE_RESTITUTION;
-    this.setDiceDamping(SicBoPhysicsWorld.SETTLE_LIN_DAMP, SicBoPhysicsWorld.SETTLE_ANG_DAMP);
   }
 
   private beginShakeInternal(): void {
@@ -407,8 +361,6 @@ export class SicBoPhysicsWorld {
     this.restLinRate = [1, 1, 1];
     this.restAngRate = [1, 1, 1];
     this.prevPose = null;
-    this.pendingReleaseKick = false;
-    this.slamBoost = 0;
     this.lastSettleWasTimeout = false;
     this.simTime = 0;
     this.pendingCollisions = [];
@@ -508,12 +460,6 @@ export class SicBoPhysicsWorld {
     if (this.phase === 'settling') {
       this.settleElapsed += dt;
       this.microNudgeCooldown = Math.max(0, this.microNudgeCooldown - dt);
-      if (this.slamBoost > 0) {
-        this.slamBoost = Math.max(0, this.slamBoost - dt);
-        if (this.slamBoost === 0) {
-          this.endSlamBoost();
-        }
-      }
 
       // Rest detection from how much each die actually moved this step. Instantaneous body
       // velocities never reach zero on a resting box (solver jitter ≈ 0.04 u/s, 0.17 rad/s),
@@ -521,43 +467,17 @@ export class SicBoPhysicsWorld {
       this.updateRestRates(dt);
       const allSlow = this.diceBodies.every(
         (b, i) =>
-          this.restLinRate[i] < 0.05 &&
-          this.restAngRate[i] < 0.12 &&
-          b.velocity.length() < 0.25 &&
-          b.angularVelocity.length() < 0.6,
+          this.restLinRate[i] < 0.08 &&
+          this.restAngRate[i] < 0.18 &&
+          b.velocity.length() < 0.30 &&
+          b.angularVelocity.length() < 0.8,
       );
       const allFlat = this.diceBodies.every((b) => readDiceTopFace(b.quaternion).isFlat);
 
-      const looksTired =
-        this.slamBoost > 0 &&
-        this.microNudgeCooldown <= 0 &&
-        this.diceBodies.every(
-          (b, i) =>
-            this.restLinRate[i] < 0.22 &&
-            this.restAngRate[i] < 0.45 &&
-            b.velocity.length() < 0.9,
-        );
-      if (looksTired) {
-        // Hop again before the dice look dead, so the slam window stays lively.
-        this.microNudgeCooldown = 0.28;
-        this.restStableTime = 0;
-        for (const b of this.diceBodies) {
-          b.wakeUp();
-          b.velocity.x += (Math.random() - 0.5) * 2.6;
-          b.velocity.y += 2.4 + Math.random() * 1.6;
-          b.velocity.z += (Math.random() - 0.5) * 2.6;
-          b.angularVelocity.x += (Math.random() - 0.5) * 10;
-          b.angularVelocity.y += (Math.random() - 0.5) * 6;
-          b.angularVelocity.z += (Math.random() - 0.5) * 10;
-        }
-      } else if (allSlow && allFlat) {
-        if (this.slamBoost > 0) {
-          this.restStableTime = 0;
-        } else {
-          this.restStableTime += dt;
-          if (this.restStableTime >= 0.32) {
-            this.beginFlatAlignment();
-          }
+      if (allSlow && allFlat) {
+        this.restStableTime += dt;
+        if (this.restStableTime >= 0.32) {
+          this.beginFlatAlignment();
         }
       } else if (allSlow && !allFlat && this.microNudgeCooldown <= 0) {
         // Prevent any die from remaining cocked against another die or rim
@@ -572,6 +492,15 @@ export class SicBoPhysicsWorld {
             b.angularVelocity.z += (Math.random() - 0.5) * 6;
           }
         }
+      } else if (
+        this.settleElapsed > 3.2 &&
+        allFlat &&
+        this.diceBodies.every(
+          (b) => b.position.y < DIE_HALF + 0.12 && b.velocity.length() < 0.35 && b.angularVelocity.length() < 0.9,
+        )
+      ) {
+        // Residual pad jitter from the higher restitution: snap once they are clearly down and flat.
+        this.beginFlatAlignment();
       } else if (this.settleElapsed > SETTLE_TIMEOUT) {
         // Hard safety timeout: seat every die flat on its nearest face (never freeze cocked).
         this.lastSettleWasTimeout = true;
@@ -619,10 +548,10 @@ export class SicBoPhysicsWorld {
     if (this.phase === 'shaking') {
       this.shakeElapsed += subDt;
       const t = this.shakeElapsed;
-      const rampDown = this.holdActive || this.pendingReleaseKick
+      const rampDown = this.holdActive
         ? 1.0
-        : t > this.shakeDuration - 0.25
-          ? Math.max(0, (this.shakeDuration - t) / 0.25)
+        : t > this.shakeDuration - MOTOR_FADE_DURATION
+          ? Math.max(0, (this.shakeDuration - t) / MOTOR_FADE_DURATION)
           : 1.0;
 
       // Realistic electromagnetic casino shaker plate motion (vertical + subtle XY vibration)
@@ -669,10 +598,7 @@ export class SicBoPhysicsWorld {
       }
 
       if (!this.holdActive && this.shakeElapsed >= this.shakeDuration) {
-        if (this.pendingReleaseKick) {
-          this.applyReleaseKick();
-          this.pendingReleaseKick = false;
-        }
+        this.setDiceDamping(SicBoPhysicsWorld.SETTLE_LIN_DAMP, SicBoPhysicsWorld.SETTLE_ANG_DAMP);
         this.phase = 'settling';
       }
     } else {
@@ -711,7 +637,7 @@ export class SicBoPhysicsWorld {
     const vel = body.velocity;
     const ang = body.angularVelocity;
 
-    const eGlass = this.slamBoost > 0 ? 0.66 : this.phase === 'shaking' ? 0.35 : 0.25;
+    const eGlass = this.phase === 'shaking' ? 0.35 : 0.25;
     const muGlass = 0.24;
 
     for (let c = 0; c < LOCAL_CORNERS.length; c++) {
@@ -739,7 +665,7 @@ export class SicBoPhysicsWorld {
         const pen = minCornerY - wy;
         pos.y += pen;
         if (vel.y < 0) {
-          vel.y = -vel.y * (this.slamBoost > 0 ? 0.62 : 0.28);
+          vel.y = -vel.y * SicBoPhysicsWorld.FLOOR_BOUNCE;
         }
       }
 
