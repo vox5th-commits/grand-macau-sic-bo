@@ -1,0 +1,55 @@
+name: Deploy solo build to GitHub Pages
+
+# Serverless single-player build (vite --mode solo) published at
+#   https://<owner>.github.io/grand-macau-sic-bo/
+# One-time setup in the repo: Settings → Pages → Source: "GitHub Actions" (repo must be public on the free plan).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Typecheck and test
+        run: |
+          bunx tsc --noEmit
+          bun run test
+      - name: Rebuild binary assets (WAV + HDR) from text bundle
+        run: node scripts/assets.mjs restore
+      - name: Build solo (base /grand-macau-sic-bo/)
+        run: bun run build:solo
+      - name: SPA fallback + no Jekyll
+        run: |
+          cp dist-solo/index.html dist-solo/404.html
+          touch dist-solo/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-solo
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
