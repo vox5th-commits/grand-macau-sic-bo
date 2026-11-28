@@ -111,8 +111,8 @@ test('SicBoRoom runs hold-to-shake physics, broadcasts poses, and settles all 8 
     await new Promise((r) => setTimeout(r, 250));
     room.endHoldShake('alice');
 
-    // Wait for server physics simulation to settle (up to 6s)
-    const deadline = Date.now() + 6000;
+    // Wait for server physics simulation to settle (up to 10s; slam bounce can take 2–4 s)
+    const deadline = Date.now() + 10000;
     while (Date.now() < deadline && room.getSnapshot().phase !== 'settled') {
       await new Promise((r) => setTimeout(r, 60));
     }
@@ -155,8 +155,8 @@ test('SicBoRoom auto-releases hold-shake if active shaker disconnects mid-hold',
     // Disconnect Alice mid-hold
     room.removePlayer('alice');
 
-    // Room must not deadlock: should settle automatically within ~5s
-    const deadline = Date.now() + 6000;
+    // Room must not deadlock: should settle automatically within ~10s
+    const deadline = Date.now() + 10000;
     while (Date.now() < deadline && room.getSnapshot().phase !== 'settled') {
       await new Promise((r) => setTimeout(r, 60));
     }
