@@ -291,7 +291,7 @@ export default function App() {
   return (
     <div className="h-dvh w-screen flex flex-col bg-[#06120d] text-[#f5f0e6] overflow-hidden">
       {/* TOP CASINO HEADER */}
-      <header className="shrink-0 h-12 px-3 sm:px-5 flex items-center justify-between gap-2 border-b border-[#d4af37]/25 bg-[#081510]">
+      <header className="shrink-0 h-10 sm:h-12 px-2 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-2 border-b border-[#d4af37]/25 bg-[#081510] safe-t safe-x">
         <div className="flex items-center gap-2 min-w-0">
           <h1 className="font-display text-xs sm:text-base font-bold tracking-wider text-[#f5d061] whitespace-nowrap truncate">
             <span className="sm:hidden">MACAU SIC BO</span>
@@ -376,14 +376,14 @@ export default function App() {
       {/* SCREEN MODE SWITCHER (SEPARATE SHAKER & BETTING TABLE VIEWS) */}
       <nav
         aria-label="Game Views"
-        className="shrink-0 px-3 py-1.5 bg-[#05100b] border-b border-[#d4af37]/20 flex items-center justify-center gap-2"
+        className="shrink-0 px-2 sm:px-3 py-1 sm:py-1.5 bg-[#05100b] border-b border-[#d4af37]/20 flex items-center justify-center gap-2 safe-x"
       >
-        <div className="w-full max-w-[460px] grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#091c15] border border-[#d4af37]/25">
+        <div className="w-full max-w-[460px] grid grid-cols-2 gap-1 p-0.5 sm:p-1 rounded-lg bg-[#091c15] border border-[#d4af37]/25">
           <button
             type="button"
             data-testid="tab-shaker"
             onClick={() => setActiveView('shaker')}
-            className={`min-h-[38px] flex items-center justify-center gap-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+            className={`min-h-9 sm:min-h-[38px] flex items-center justify-center gap-1.5 sm:gap-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
               activeView === 'shaker'
                 ? 'bg-[#d4af37] text-[#08120e] shadow-sm'
                 : 'text-[#c3d1ca] hover:text-white hover:bg-white/5'
@@ -398,7 +398,7 @@ export default function App() {
             data-testid="tab-betting"
             disabled={isRolling}
             onClick={() => setActiveView('table')}
-            className={`min-h-[38px] flex items-center justify-center gap-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap disabled:opacity-50 ${
+            className={`min-h-9 sm:min-h-[38px] flex items-center justify-center gap-1.5 sm:gap-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap disabled:opacity-50 ${
               activeView === 'table'
                 ? 'bg-[#d4af37] text-[#08120e] shadow-sm'
                 : 'text-[#c3d1ca] hover:text-white hover:bg-white/5'
@@ -423,13 +423,16 @@ export default function App() {
       )}
 
       {/* MAIN WORKSPACE: 3D SHAKER KEPT MOUNTED + SEPARATE BETTING TABLE OVERLAY */}
-      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
-        {/* VIEW 1: DEDICATED 3D SHAKER DOME STAGE */}
+      <div className="stage-stack relative flex-1 min-h-0 flex flex-col overflow-hidden">
+        {/* VIEW 1: 3D dome stays mounted. Full-size in shaker view; compact strip
+            above the betting grid on phones so the table does not hide the dice. */}
         <main
           aria-hidden={activeView !== 'shaker'}
-          className={`relative flex-1 min-h-0 w-full overflow-hidden ${
-            activeView === 'shaker' ? 'opacity-100' : 'opacity-0 pointer-events-none'
-          }`}
+          className={
+            activeView === 'shaker'
+              ? 'relative flex-1 min-h-0 w-full overflow-hidden'
+              : 'stage-dome-compact relative w-full overflow-hidden h-[22vh] min-h-[128px] max-h-[188px] md:absolute md:inset-0 md:h-auto md:min-h-0 md:max-h-none md:opacity-0 md:pointer-events-none'
+          }
         >
           <SicBoDomeCanvas
             ref={domeRef}
@@ -442,7 +445,7 @@ export default function App() {
           />
 
           {/* Camera & Cover Floating Controls (Top-Left) */}
-          <div className="absolute top-2.5 left-2.5 z-10 flex flex-wrap items-center gap-1.5">
+          <div className={`absolute top-1.5 left-1.5 sm:top-2.5 sm:left-2.5 z-10 flex flex-wrap items-center gap-1 ${activeView !== 'shaker' ? 'max-md:hidden' : ''}`}>
             <div className="flex items-center bg-[#06140f]/90 rounded-md p-0.5 border border-[#d4af37]/30">
               {(['table', 'closeup', 'overhead'] as const).map((preset) => (
                 <button
@@ -556,7 +559,7 @@ export default function App() {
 
         {/* SHAKER VIEW BOTTOM THUMB CONTROL BAR */}
         {activeView === 'shaker' && (
-          <footer className="shrink-0 border-t border-[#d4af37]/35 bg-[#071710] px-3 py-2.5 space-y-2">
+          <footer className="shrink-0 border-t border-[#d4af37]/35 bg-[#071710] px-2 sm:px-3 py-1.5 sm:py-2.5 space-y-1.5 sm:space-y-2 safe-x safe-b">
             <div className="max-w-[680px] mx-auto flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="text-[#9cb0a6] truncate">
@@ -632,9 +635,9 @@ export default function App() {
         {activeView === 'table' && (
           <section
             aria-label="Dedicated Sic Bo Betting Table"
-            className="absolute inset-0 z-20 flex flex-col bg-[#06150f]"
+            className="stage-table-panel relative flex-1 min-h-0 z-20 flex flex-col bg-[#06150f] md:absolute md:inset-0"
           >
-            <div className="flex-1 min-h-0 overflow-y-auto casino-scroll px-2.5 sm:px-5 pt-2.5 pb-3">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden casino-scroll px-1.5 sm:px-5 pt-1 sm:pt-2.5 pb-1.5 sm:pb-3">
               <SicBoBettingTable
                 bets={bets}
                 otherSeatBets={otherSeatBets}
@@ -646,11 +649,11 @@ export default function App() {
             </div>
 
             {/* Pinned Mobile-Optimized Chip Rack & Actions */}
-            <div className="shrink-0 border-t border-[#d4af37]/35 bg-[#071710] px-3 py-2.5 space-y-2">
-              <div className="max-w-[960px] mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div className="shrink-0 border-t border-[#d4af37]/35 bg-[#071710] px-1.5 sm:px-3 py-1.5 sm:py-2.5 space-y-1.5 sm:space-y-2 safe-x safe-b">
+              <div className="max-w-[960px] mx-auto flex items-center gap-1 sm:gap-2">
                 {/* Chips */}
                 <div
-                  className="flex items-center gap-1.5 sm:gap-2"
+                  className="flex-1 min-w-0 flex items-center justify-between sm:justify-start sm:gap-2"
                   role="radiogroup"
                   aria-label="Chip denominations"
                 >
@@ -669,55 +672,64 @@ export default function App() {
                           audio.playChipClick();
                           setSelectedChip(chip);
                         }}
-                        className={`relative rounded-full p-0.5 transition-transform duration-150 ${
+                        className={`relative rounded-full p-0.5 min-w-10 min-h-10 flex items-center justify-center transition-transform duration-150 ${
                           active
-                            ? '-translate-y-1 ring-2 ring-[#f5d061] shadow-[0_6px_14px_rgba(212,175,55,0.35)]'
+                            ? '-translate-y-0.5 sm:-translate-y-1 ring-2 ring-[#f5d061] shadow-[0_6px_14px_rgba(212,175,55,0.35)]'
                             : 'opacity-80 hover:opacity-100'
                         }`}
                       >
-                        <CasinoChipSvg value={chip} size={38} />
+                        <span className="sm:hidden">
+                          <CasinoChipSvg value={chip} size={40} />
+                        </span>
+                        <span className="hidden sm:inline">
+                          <CasinoChipSvg value={chip} size={38} />
+                        </span>
                       </button>
                     );
                   })}
                 </div>
 
                 {/* Bet Edit Tools */}
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
                   <button
                     type="button"
                     disabled={isRolling || isSpectator || !canUndo}
                     onClick={handleUndo}
-                    className="min-h-[38px] inline-flex items-center gap-1 px-2.5 rounded border border-white/15 bg-[#0c241b] text-xs font-medium text-[#e4ece8] hover:border-[#d4af37]/50 disabled:opacity-40 transition-colors whitespace-nowrap"
+                    aria-label="취소"
+                    className="min-h-10 min-w-10 sm:min-h-[38px] sm:min-w-0 sm:px-2.5 inline-flex items-center justify-center gap-1 rounded border border-white/15 bg-[#0c241b] text-xs font-medium text-[#e4ece8] hover:border-[#d4af37]/50 disabled:opacity-40 transition-colors whitespace-nowrap"
                   >
-                    <Undo2 className="w-3.5 h-3.5" />
-                    <span>취소</span>
+                    <Undo2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                    <span className="hidden sm:inline">취소</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={isRolling || isSpectator || totalBet === 0}
                     onClick={handleClearBets}
-                    className="min-h-[38px] inline-flex items-center gap-1 px-2.5 rounded border border-white/15 bg-[#0c241b] text-xs font-medium text-[#e4ece8] hover:border-[#d4af37]/50 disabled:opacity-40 transition-colors whitespace-nowrap"
+                    aria-label="비우기"
+                    className="min-h-10 min-w-10 sm:min-h-[38px] sm:min-w-0 sm:px-2.5 inline-flex items-center justify-center gap-1 rounded border border-white/15 bg-[#0c241b] text-xs font-medium text-[#e4ece8] hover:border-[#d4af37]/50 disabled:opacity-40 transition-colors whitespace-nowrap"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>비우기</span>
+                    <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                    <span className="hidden sm:inline">비우기</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={!canRebet}
                     onClick={handleRebet}
-                    className="min-h-[38px] inline-flex items-center gap-1 px-2.5 rounded border border-white/15 bg-[#0c241b] text-xs font-medium text-[#e4ece8] hover:border-[#d4af37]/50 disabled:opacity-40 transition-colors whitespace-nowrap"
+                    aria-label="재베팅"
+                    className="min-h-10 min-w-10 sm:min-h-[38px] sm:min-w-0 sm:px-2.5 inline-flex items-center justify-center gap-1 rounded border border-white/15 bg-[#0c241b] text-xs font-medium text-[#e4ece8] hover:border-[#d4af37]/50 disabled:opacity-40 transition-colors whitespace-nowrap"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>재베팅</span>
+                    <RotateCcw className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                    <span className="hidden sm:inline">재베팅</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={isRolling || isSpectator || totalBet === 0 || bankroll < totalBet}
                     onClick={handleDoubleBets}
-                    className="min-h-[38px] px-2.5 rounded border border-white/15 bg-[#0c241b] text-xs font-mono-num font-bold text-[#f5d061] hover:border-[#d4af37]/50 disabled:opacity-40 transition-colors whitespace-nowrap"
+                    aria-label="베팅 2배"
+                    className="min-h-10 min-w-10 sm:min-h-[38px] sm:min-w-0 sm:px-2.5 inline-flex items-center justify-center rounded border border-white/15 bg-[#0c241b] text-xs font-mono-num font-bold text-[#f5d061] hover:border-[#d4af37]/50 disabled:opacity-40 transition-colors whitespace-nowrap"
                   >
                     2×
                   </button>
@@ -725,13 +737,13 @@ export default function App() {
               </div>
 
               {/* Action Row: Back to Shaker or Roll Immediately */}
-              <div className="max-w-[960px] mx-auto grid grid-cols-2 gap-2">
+              <div className="max-w-[960px] mx-auto grid grid-cols-2 gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={() => setActiveView('shaker')}
-                  className="min-h-[46px] px-2 rounded-lg border border-[#d4af37]/50 bg-[#0d261c] text-xs sm:text-sm font-semibold text-[#f5f0e6] hover:bg-[#143729] transition-colors whitespace-nowrap"
+                  className="min-h-11 sm:min-h-[46px] px-2 rounded-lg border border-[#d4af37]/50 bg-[#0d261c] text-xs sm:text-sm font-semibold text-[#f5f0e6] hover:bg-[#143729] transition-colors whitespace-nowrap"
                 >
-                  <span className="sm:hidden">쉐이커로 (직접 흔들기)</span>
+                  <span className="sm:hidden">쉐이커로</span>
                   <span className="hidden sm:inline">쉐이커 화면으로 (직접 흔들기)</span>
                 </button>
 
@@ -745,7 +757,7 @@ export default function App() {
                     otherPlayerShaking
                   }
                   onClick={handleQuickRoll}
-                  className="min-h-[46px] px-2 rounded-lg font-display text-xs sm:text-sm font-bold tracking-wider bg-[#d4af37] text-[#08120e] hover:bg-[#eab308] active:bg-[#ca8a04] disabled:opacity-60 shadow-[0_4px_16px_rgba(212,175,55,0.35)] transition-colors whitespace-nowrap"
+                  className="min-h-11 sm:min-h-[46px] px-2 rounded-lg font-display text-xs sm:text-sm font-bold tracking-wider bg-[#d4af37] text-[#08120e] hover:bg-[#eab308] active:bg-[#ca8a04] disabled:opacity-60 shadow-[0_4px_16px_rgba(212,175,55,0.35)] transition-colors whitespace-nowrap"
                 >
                   {totalBet > 0 ? (
                     <>

@@ -43,3 +43,36 @@
   background: rgba(212, 175, 55, 0.35);
   border-radius: 3px;
 }
+
+/* iPhone safe-area insets (notch / home indicator) */
+.safe-t {
+  padding-top: max(0.25rem, env(safe-area-inset-top, 0px));
+}
+.safe-b {
+  padding-bottom: max(0.35rem, env(safe-area-inset-bottom, 0px));
+}
+.safe-x {
+  padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
+}
+
+/* Landscape phones: dome on the left, betting grid on the right */
+@media (orientation: landscape) and (max-height: 520px) {
+  .stage-stack {
+    flex-direction: row;
+  }
+  .stage-dome-compact {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    width: 40%;
+    flex: 1 1 40%;
+  }
+  .stage-table-panel {
+    position: relative !important;
+    inset: auto !important;
+    width: 60%;
+    flex: 1 1 60%;
+    height: 100%;
+  }
+}

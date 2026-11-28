@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, DoorOpen, Pencil, Users } from 'lucide-react';
+import { Check, ChevronDown, DoorOpen, Pencil, Users } from 'lucide-react';
 import type { SeatSnapshot } from '../game/multiplayerTypes';
 
 interface SeatStripProps {
@@ -29,8 +29,10 @@ export function SeatStrip({
   const [nameDraft, setNameDraft] = useState('');
   const [editingRoom, setEditingRoom] = useState(false);
   const [roomDraft, setRoomDraft] = useState(roomId);
+  const [seatsOpen, setSeatsOpen] = useState(false);
 
   const occupiedCount = seats.filter((s) => s.occupied).length;
+  const yourSeatObj = yourSeat !== null ? seats[yourSeat] : null;
 
   const commitName = (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,11 +53,11 @@ export function SeatStrip({
   return (
     <section
       aria-label="8-Player Table Seats"
-      className="shrink-0 bg-[#05110c] border-b border-[#d4af37]/20 px-2.5 sm:px-4 py-1.5"
+      className="shrink-0 bg-[#05110c] border-b border-[#d4af37]/20 px-2 sm:px-4 py-1 safe-x"
     >
-      <div className="max-w-[1200px] mx-auto flex items-center gap-2">
+      <div className="max-w-[1200px] mx-auto flex items-center gap-1.5 sm:gap-2">
         {/* Room & Active Players Summary */}
-        <div className="shrink-0 flex items-center gap-1.5">
+        <div className="shrink-0 flex items-center gap-1">
           {editingRoom ? (
             <form onSubmit={commitRoom} className="flex items-center gap-1">
               <label htmlFor="room-code-input" className="sr-only">
@@ -102,10 +104,28 @@ export function SeatStrip({
           )}
         </div>
 
-        {/* 8-Seat Horizontal Rail (Single compact row, scrolls gracefully inside itself on narrow phones) */}
+        {/* Mobile compact: your seat + expand toggle. Full rail always on sm+ or when expanded. */}
+        <button
+          type="button"
+          data-testid="seat-strip-toggle"
+          onClick={() => setSeatsOpen((v) => !v)}
+          aria-expanded={seatsOpen}
+          aria-label={seatsOpen ? '좌석 목록 접기' : '좌석 목록 펼치기'}
+          className="sm:hidden shrink-0 h-8 min-w-8 inline-flex items-center gap-1 px-1.5 rounded border border-[#d4af37]/30 bg-[#0a2118] text-[11px] text-[#e4ece8]"
+        >
+          {yourSeatObj ? (
+            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: yourSeatObj.color }} />
+          ) : null}
+          <span className="font-mono-num text-[#f5d061]">{occupiedCount}/8</span>
+          <ChevronDown className={`w-3.5 h-3.5 text-[#9cb0a6] transition-transform ${seatsOpen ? 'rotate-180' : ''}`} />
+        </button>
+
+        {/* 8-Seat Horizontal Rail */}
         <div
           data-testid="seat-strip"
-          className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto casino-scroll py-0.5"
+          className={`flex-1 min-w-0 items-center gap-1 sm:gap-1.5 overflow-x-auto casino-scroll py-0.5 ${
+            seatsOpen ? 'flex' : 'hidden sm:flex'
+          }`}
         >
           {seats.map((seat) => {
             const isYou = seat.seatIndex === yourSeat;
@@ -151,7 +171,7 @@ export function SeatStrip({
                   data-testid={`seat-btn-${seat.seatIndex}`}
                   onClick={() => onClaimSeat(seat.seatIndex)}
                   aria-label={`Claim empty seat ${seat.seatIndex + 1}`}
-                  className="shrink-0 h-7 px-2 rounded border border-dashed border-white/15 bg-[#081a13]/70 text-[11px] text-[#83998f] hover:border-[#d4af37]/60 hover:text-[#f5f0e6] disabled:opacity-45 transition-colors whitespace-nowrap"
+                  className="shrink-0 h-8 sm:h-7 px-2 rounded border border-dashed border-white/15 bg-[#081a13]/70 text-[11px] text-[#83998f] hover:border-[#d4af37]/60 hover:text-[#f5f0e6] disabled:opacity-45 transition-colors whitespace-nowrap"
                 >
                   S{seat.seatIndex + 1} 빈 좌석
                 </button>
@@ -174,7 +194,7 @@ export function SeatStrip({
                     ? `Your seat ${seat.seatIndex + 1} (${seat.name}), click to edit nickname`
                     : `Seat ${seat.seatIndex + 1}: ${seat.name}`
                 }
-                className={`shrink-0 h-7 px-2 rounded border flex items-center gap-1.5 text-[11px] transition-colors whitespace-nowrap ${
+                className={`shrink-0 h-8 sm:h-7 px-2 rounded border flex items-center gap-1.5 text-[11px] transition-colors whitespace-nowrap ${
                   isShakingNow
                     ? 'border-[#facc15] bg-[#2a240c] text-[#fef08a]'
                     : isYou
