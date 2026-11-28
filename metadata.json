@@ -1,0 +1,8 @@
+{
+  "name": "Grand Macau Sic Bo",
+  "description": "Ultra-realistic 3D physics-driven casino Sic Bo (Dai Sai) with a transparent vibrating glass shaker dome and full Macau betting layout.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
