@@ -165,9 +165,9 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       plateY: 0,
       plateZ: 0,
       dice: [
-        { p: new THREE.Vector3(-0.55, DIE_HALF + 0.01, 0.3), q: new THREE.Quaternion(), v: new THREE.Vector3() },
-        { p: new THREE.Vector3(0.55, DIE_HALF + 0.01, 0.24), q: new THREE.Quaternion(), v: new THREE.Vector3() },
-        { p: new THREE.Vector3(0, DIE_HALF + 0.01, -0.55), q: new THREE.Quaternion(), v: new THREE.Vector3() },
+        { p: new THREE.Vector3(-0.62, DIE_HALF + 0.01, 0.34), q: new THREE.Quaternion(), v: new THREE.Vector3() },
+        { p: new THREE.Vector3(0.62, DIE_HALF + 0.01, 0.26), q: new THREE.Quaternion(), v: new THREE.Vector3() },
+        { p: new THREE.Vector3(0, DIE_HALF + 0.01, -0.62), q: new THREE.Quaternion(), v: new THREE.Vector3() },
       ],
       pairClosing: [0, 0, 0],
       lastPoseAt: 0,
@@ -736,7 +736,7 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
       coverGroup.visible = false;
       shakerGroup.add(coverGroup);
 
-      // 3. Three Precision Casino Dice (0.42, 8 segments, 0.024 radius) + Tighter Darker Contact Shadows
+      // 3. Three Precision Casino Dice (0.52, 8 segments, 0.03 radius) + Tighter Darker Contact Shadows
       const dieGeo = new RoundedBoxGeometry(
         DIE_SIZE,
         DIE_SIZE,
@@ -786,7 +786,7 @@ export const SicBoDomeCanvas = forwardRef<SicBoDomeHandle, SicBoDomeCanvasProps>
         composer.addPass(renderPass);
 
         ssaoPass = new SSAOPass(scene, camera, width, height);
-        ssaoPass.kernelRadius = 0.32; // scaled with the 0.42 dice
+        ssaoPass.kernelRadius = 0.4; // scaled with the 0.52 dice
         ssaoPass.minDistance = 0.001;
         ssaoPass.maxDistance = 0.08;
         composer.addPass(ssaoPass);

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import compression from 'compression';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -76,6 +77,8 @@ async function startServer() {
     }
   }
 
+  // Room and bankroll state lives only in memory (this Map). Nothing is written to disk;
+  // a restart starts a fresh table. MACAU-VIP is kept even when empty.
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
@@ -205,7 +208,28 @@ async function startServer() {
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
+      // Skip already-compressed media; gzip JS/CSS/HTML (cheap, helps the 1.2 MB bundle).
+      app.use(
+        compression({
+          filter: (req, res) => {
+            if (/\.(?:wav|mp3|hdr|png|jpe?g|webp|ico)$/i.test(req.path)) return false;
+            return compression.filter(req, res);
+          },
+        }),
+      );
+      app.use(
+        express.static(distDir, {
+          fallthrough: true,
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith('.hdr')) res.type('application/octet-stream');
+            if (filePath.endsWith('.wav')) res.type('audio/wav');
+            // Hashed Vite assets can be cached; index.html must revalidate.
+            if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            }
+          },
+        }),
+      );
       app.get('*', (_req, res) => {
         res.sendFile(path.join(distDir, 'index.html'));
       });

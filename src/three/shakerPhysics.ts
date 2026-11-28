@@ -2,9 +2,9 @@ import * as CANNON from 'cannon-es';
 import { computeNearestFlatQuaternion, readDiceTopFace } from '../game/diceOrientation';
 import type { DiceRoll } from '../game/sicboRules';
 
-export const DIE_SIZE = 0.42;
+export const DIE_SIZE = 0.52;
 export const DIE_HALF = DIE_SIZE / 2;
-export const DIE_CORNER_RADIUS = 0.024;
+export const DIE_CORNER_RADIUS = 0.03;
 export const DOME_INNER_RADIUS = 2.02;
 export const DOME_CYL_HEIGHT = 1.38;
 
@@ -232,9 +232,9 @@ export class SicBoPhysicsWorld {
     // Three rigid-body casino dice (collider = DIE_SIZE cube, matches the rounded visual mesh)
     const dieShape = new CANNON.Box(new CANNON.Vec3(DIE_HALF, DIE_HALF, DIE_HALF));
     const initialOffsets: Array<[number, number, number]> = [
-      [-0.55, DIE_HALF + 0.01, 0.3],
-      [0.55, DIE_HALF + 0.01, 0.24],
-      [0.0, DIE_HALF + 0.01, -0.55],
+      [-0.62, DIE_HALF + 0.01, 0.34],
+      [0.62, DIE_HALF + 0.01, 0.26],
+      [0.0, DIE_HALF + 0.01, -0.62],
     ];
 
     const bodies: CANNON.Body[] = [];
@@ -322,6 +322,12 @@ export class SicBoPhysicsWorld {
     const dt = Math.min(rawDt, 0.05);
     if (this.phase === 'idle' || this.phase === 'settled') {
       return;
+    }
+
+    // If the 4.2 s safety timeout already elapsed, start the flat-snap immediately
+    // (do not integrate another physics frame that could tumble a cocked die first).
+    if (this.phase === 'settling' && !this.alignTargets && this.settleElapsed > 4.2) {
+      this.beginFlatAlignment();
     }
 
     // Final flat-snap: every settle path (normal rest or 4.2 s timeout) ends here, so the

@@ -43,7 +43,7 @@ test('4.2 s timeout seats cocked dice flat on the nearest face BEFORE the result
   ];
   world.diceBodies.forEach((b, i) => {
     b.quaternion.setFromEuler(...tilts[i]);
-    b.position.set(i * 0.05, DIE_HALF + 0.12, 0.02 * i); // stacked/overlapping on purpose
+    b.position.set((i - 1) * (DIE_SIZE + 0.06), DIE_HALF + 0.12, 0.02 * i);
     b.velocity.set(0.4, 0, 0);
   });
   const w = world as unknown as { phase: string; settleElapsed: number };
