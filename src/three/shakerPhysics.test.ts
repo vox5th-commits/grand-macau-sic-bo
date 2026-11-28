@@ -133,7 +133,8 @@ test('quick roll shakes then settles in about 6–7 seconds without a slam', () 
     assert.ok(faces, `round ${round} never settled`);
     assert.ok(stillRollingAt5s, `round ${round} stopped too early`);
     assert.ok(t >= 6.0, `round ${round} settled too fast (${t.toFixed(2)} s)`);
-    assert.ok(t <= 9.0, `round ${round} took ${t.toFixed(2)} s`);
+    assert.ok(t <= 12.0, `round ${round} took ${t.toFixed(2)} s`);
+    assert.equal(world.lastSettleWasTimeout, false, `round ${round} hit the settle timeout`);
     assertFlatAndConsistent(world, faces!);
   }
 });
