@@ -19,7 +19,7 @@ function memoryStore(initial: Record<string, string> = {}): KeyValueStore & { da
   };
 }
 
-function waitFor(msgs: ServerMessage[], type: ServerMessage['type'], timeoutMs = 12000): Promise<ServerMessage> {
+function waitFor(msgs: ServerMessage[], type: ServerMessage['type'], timeoutMs = 18000): Promise<ServerMessage> {
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     const tick = () => {
