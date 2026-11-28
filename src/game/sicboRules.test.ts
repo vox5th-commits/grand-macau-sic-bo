@@ -121,8 +121,8 @@ test('SicBoPhysicsWorld keeps all 3 dice inside the transparent dome and settles
   sim.startShake(1.4);
   let maxHeightObserved = 0;
 
-  // Simulate up to 12 seconds at 60Hz (quick roll is shake + slam bounce ≈ 5 s)
-  for (let frame = 0; frame < 720; frame++) {
+  // Simulate up to 16 seconds at 60Hz (quick roll is shake + slam bounce ≈ 7 s)
+  for (let frame = 0; frame < 960; frame++) {
     sim.step(1 / 60);
     for (const b of sim.diceBodies) {
       const r = Math.hypot(b.position.x, b.position.z);
@@ -160,7 +160,7 @@ test('SicBoPhysicsWorld continuous hold-to-shake runs until released then settle
 
   sim.releaseHoldShake();
   let settledAt = -1;
-  for (let i = 0; i < 480; i++) {
+  for (let i = 0; i < 720; i++) {
     sim.step(1 / 60);
     if ((sim.phase as string) === 'settled') {
       settledAt = i / 60;
@@ -169,5 +169,5 @@ test('SicBoPhysicsWorld continuous hold-to-shake runs until released then settle
   }
   assert.equal(sim.phase as string, 'settled');
   assert.ok(settledRoll !== null);
-  assert.ok(settledAt >= 1.2, `settled too fast after release (${settledAt} s)`);
+  assert.ok(settledAt >= 3.2, `settled too fast after release (${settledAt} s)`);
 });

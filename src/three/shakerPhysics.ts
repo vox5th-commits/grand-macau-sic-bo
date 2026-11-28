@@ -8,10 +8,12 @@ export const DIE_HALF = DIE_SIZE / 2;
 export const DIE_CORNER_RADIUS = 0.0375;
 export const DOME_INNER_RADIUS = 2.02;
 export const DOME_CYL_HEIGHT = 1.38;
-/** Safety timeout after the motor stops. Sized so a ~5 s quick roll (shake + slam bounce) can rest naturally. */
-export const SETTLE_TIMEOUT = 8;
-/** Motor-on time for '바로 굴리기' before the slam kick. Press→settle targets a median of ~5 s. */
-export const QUICK_SHAKE_DURATION = 2.05;
+/** Safety timeout after the motor stops. Sized so a ~7 s quick roll (shake + long slam bounce) can rest naturally. */
+export const SETTLE_TIMEOUT = 10;
+/** Motor-on time for '바로 굴리기' before the slam kick. Press→settle targets a median of ~7 s. */
+export const QUICK_SHAKE_DURATION = 3.0;
+/** How long elevated restitution and low damping last after the slam kick. */
+export const SLAM_BOOST_DURATION = 3.25;
 /** Starting triangle: centres more than one rotated footprint apart, inside the wall. */
 export const INITIAL_DIE_OFFSETS: ReadonlyArray<[number, number, number]> = [
   [-0.78, DIE_HALF + 0.01, 0.42],
@@ -195,8 +197,18 @@ export class SicBoPhysicsWorld {
   /** True when the most recent settle was forced by SETTLE_TIMEOUT rather than rest. */
   public lastSettleWasTimeout = false;
   private readonly plateContact: CANNON.ContactMaterial;
+  private readonly diceContact: CANNON.ContactMaterial;
   private static readonly PLATE_RESTITUTION = 0.28;
-  private static readonly SLAM_PLATE_RESTITUTION = 0.5;
+  private static readonly SLAM_PLATE_RESTITUTION = 0.66;
+  private static readonly DICE_RESTITUTION = 0.32;
+  private static readonly SLAM_DICE_RESTITUTION = 0.55;
+  private static readonly NORMAL_LIN_DAMP = 0.06;
+  private static readonly NORMAL_ANG_DAMP = 0.08;
+  private static readonly SLAM_LIN_DAMP = 0.02;
+  private static readonly SLAM_ANG_DAMP = 0.03;
+  /** After the lively bounce window, slightly higher damping helps stragglers rest before the timeout. */
+  private static readonly SETTLE_LIN_DAMP = 0.11;
+  private static readonly SETTLE_ANG_DAMP = 0.14;
 
   private readonly dieMass = 1.0;
   private readonly invMass = 1.0;
@@ -218,14 +230,13 @@ export class SicBoPhysicsWorld {
     const diceMat = new CANNON.Material('dice');
     const plateMat = new CANNON.Material('plate');
 
-    this.world.addContactMaterial(
-      new CANNON.ContactMaterial(diceMat, diceMat, {
-        friction: 0.28,
-        restitution: 0.32,
-        contactEquationStiffness: 1e7,
-        contactEquationRelaxation: 3,
-      }),
-    );
+    this.diceContact = new CANNON.ContactMaterial(diceMat, diceMat, {
+      friction: 0.28,
+      restitution: SicBoPhysicsWorld.DICE_RESTITUTION,
+      contactEquationStiffness: 1e7,
+      contactEquationRelaxation: 3,
+    });
+    this.world.addContactMaterial(this.diceContact);
 
     this.plateContact = new CANNON.ContactMaterial(diceMat, plateMat, {
       friction: 0.7,
@@ -255,8 +266,8 @@ export class SicBoPhysicsWorld {
         mass: this.dieMass,
         material: diceMat,
         position: new CANNON.Vec3(ix, iy, iz),
-        linearDamping: 0.06,
-        angularDamping: 0.08,
+        linearDamping: SicBoPhysicsWorld.NORMAL_LIN_DAMP,
+        angularDamping: SicBoPhysicsWorld.NORMAL_ANG_DAMP,
       });
       body.addShape(dieShape);
       // Initial faces: 1, 2, 3 facing up cleanly for showcase presentation
@@ -311,28 +322,43 @@ export class SicBoPhysicsWorld {
    * angular velocity, so the dice bounce off the glass and pad a few times before resting.
    */
   private applyReleaseKick(): void {
-    this.slamBoost = 1.35;
+    this.slamBoost = SLAM_BOOST_DURATION;
     this.plateContact.restitution = SicBoPhysicsWorld.SLAM_PLATE_RESTITUTION;
-    this.plateY = 0.07;
+    this.diceContact.restitution = SicBoPhysicsWorld.SLAM_DICE_RESTITUTION;
+    this.setDiceDamping(SicBoPhysicsWorld.SLAM_LIN_DAMP, SicBoPhysicsWorld.SLAM_ANG_DAMP);
+    this.plateY = 0.08;
     this.plateBody.position.set(this.plateX, this.plateY - 0.25, this.plateZ);
-    this.plateBody.velocity.set(0, 3.5, 0);
+    this.plateBody.velocity.set(0, 4.0, 0);
 
     for (let i = 0; i < this.diceBodies.length; i++) {
       const b = this.diceBodies[i];
       b.wakeUp();
       const angle = (i / 3) * Math.PI * 2 + (Math.random() - 0.5) * 1.6;
-      const lateral = 5.2 + Math.random() * 3.6;
+      const lateral = 6.0 + Math.random() * 3.8;
       b.velocity.set(
         Math.cos(angle) * lateral,
-        8.8 + Math.random() * 3.4,
+        10.2 + Math.random() * 3.4,
         Math.sin(angle) * lateral,
       );
       b.angularVelocity.set(
-        (Math.random() - 0.5) * 26,
-        (Math.random() - 0.5) * 20,
-        (Math.random() - 0.5) * 26,
+        (Math.random() - 0.5) * 32,
+        (Math.random() - 0.5) * 24,
+        (Math.random() - 0.5) * 32,
       );
     }
+  }
+
+  private setDiceDamping(lin: number, ang: number): void {
+    for (const b of this.diceBodies) {
+      b.linearDamping = lin;
+      b.angularDamping = ang;
+    }
+  }
+
+  private endSlamBoost(): void {
+    this.plateContact.restitution = SicBoPhysicsWorld.PLATE_RESTITUTION;
+    this.diceContact.restitution = SicBoPhysicsWorld.DICE_RESTITUTION;
+    this.setDiceDamping(SicBoPhysicsWorld.SETTLE_LIN_DAMP, SicBoPhysicsWorld.SETTLE_ANG_DAMP);
   }
 
   private beginShakeInternal(): void {
@@ -349,6 +375,8 @@ export class SicBoPhysicsWorld {
     this.slamBoost = 0;
     this.lastSettleWasTimeout = false;
     this.plateContact.restitution = SicBoPhysicsWorld.PLATE_RESTITUTION;
+    this.diceContact.restitution = SicBoPhysicsWorld.DICE_RESTITUTION;
+    this.setDiceDamping(SicBoPhysicsWorld.NORMAL_LIN_DAMP, SicBoPhysicsWorld.NORMAL_ANG_DAMP);
     this.phase = 'shaking';
 
     // Calm, authentic casino electromagnetic launch (vy 3..5)
@@ -440,7 +468,7 @@ export class SicBoPhysicsWorld {
       if (this.slamBoost > 0) {
         this.slamBoost = Math.max(0, this.slamBoost - dt);
         if (this.slamBoost === 0) {
-          this.plateContact.restitution = SicBoPhysicsWorld.PLATE_RESTITUTION;
+          this.endSlamBoost();
         }
       }
 
@@ -457,10 +485,36 @@ export class SicBoPhysicsWorld {
       );
       const allFlat = this.diceBodies.every((b) => readDiceTopFace(b.quaternion).isFlat);
 
-      if (allSlow && allFlat) {
-        this.restStableTime += dt;
-        if (this.restStableTime >= 0.32) {
-          this.beginFlatAlignment();
+      const looksTired =
+        this.slamBoost > 0 &&
+        this.microNudgeCooldown <= 0 &&
+        this.diceBodies.every(
+          (b, i) =>
+            this.restLinRate[i] < 0.22 &&
+            this.restAngRate[i] < 0.45 &&
+            b.velocity.length() < 0.9,
+        );
+      if (looksTired) {
+        // Hop again before the dice look dead, so the slam window stays lively.
+        this.microNudgeCooldown = 0.28;
+        this.restStableTime = 0;
+        for (const b of this.diceBodies) {
+          b.wakeUp();
+          b.velocity.x += (Math.random() - 0.5) * 2.6;
+          b.velocity.y += 2.4 + Math.random() * 1.6;
+          b.velocity.z += (Math.random() - 0.5) * 2.6;
+          b.angularVelocity.x += (Math.random() - 0.5) * 10;
+          b.angularVelocity.y += (Math.random() - 0.5) * 6;
+          b.angularVelocity.z += (Math.random() - 0.5) * 10;
+        }
+      } else if (allSlow && allFlat) {
+        if (this.slamBoost > 0) {
+          this.restStableTime = 0;
+        } else {
+          this.restStableTime += dt;
+          if (this.restStableTime >= 0.32) {
+            this.beginFlatAlignment();
+          }
         }
       } else if (allSlow && !allFlat && this.microNudgeCooldown <= 0) {
         // Prevent any die from remaining cocked against another die or rim
@@ -581,7 +635,7 @@ export class SicBoPhysicsWorld {
     const vel = body.velocity;
     const ang = body.angularVelocity;
 
-    const eGlass = this.slamBoost > 0 ? 0.52 : this.phase === 'shaking' ? 0.35 : 0.25;
+    const eGlass = this.slamBoost > 0 ? 0.66 : this.phase === 'shaking' ? 0.35 : 0.25;
     const muGlass = 0.24;
 
     for (let c = 0; c < LOCAL_CORNERS.length; c++) {
@@ -609,7 +663,7 @@ export class SicBoPhysicsWorld {
         const pen = minCornerY - wy;
         pos.y += pen;
         if (vel.y < 0) {
-          vel.y = -vel.y * (this.slamBoost > 0 ? 0.48 : 0.28);
+          vel.y = -vel.y * (this.slamBoost > 0 ? 0.62 : 0.28);
         }
       }
 

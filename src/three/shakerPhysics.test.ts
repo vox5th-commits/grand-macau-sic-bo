@@ -99,17 +99,17 @@ test('hold-shake release kick keeps dice moving then settles flat (not instantly
     world.releaseHoldShake(1.15);
 
     let tAfter = 0;
-    let stillMovingAt1s = false;
+    let stillMovingAt3s = false;
     while (!faces && tAfter < SETTLE_TIMEOUT + 1) {
       world.step(DT);
       tAfter += DT;
-      if (tAfter >= 1.0 && !stillMovingAt1s) {
-        stillMovingAt1s = (world.phase as string) !== 'settled';
+      if (tAfter >= 3.0 && !stillMovingAt3s) {
+        stillMovingAt3s = (world.phase as string) !== 'settled';
       }
     }
     assert.ok(faces, `round ${round} never settled`);
-    assert.ok(stillMovingAt1s, `round ${round} stopped almost immediately after release`);
-    assert.ok(tAfter >= 1.4, `round ${round} settled too fast (${tAfter.toFixed(2)} s)`);
+    assert.ok(stillMovingAt3s, `round ${round} stopped too early after release`);
+    assert.ok(tAfter >= 3.5, `round ${round} settled too fast (${tAfter.toFixed(2)} s)`);
     assert.ok(tAfter <= SETTLE_TIMEOUT + 0.5, `round ${round} took ${tAfter.toFixed(2)} s`);
     assertFlatAndConsistent(world, faces!);
     world.diceBodies.forEach((b) =>
@@ -118,21 +118,21 @@ test('hold-shake release kick keeps dice moving then settles flat (not instantly
   }
 });
 
-test('quick roll shakes then slams and settles in about 5 seconds', () => {
+test('quick roll shakes then slams and settles in about 7 seconds', () => {
   for (let round = 0; round < 8; round++) {
     let faces: DiceRoll | null = null;
     const world = new SicBoPhysicsWorld({ onSettled: (f) => (faces = f) });
     world.startShake();
     let t = 0;
-    let stillRollingAt3s = false;
+    let stillRollingAt5s = false;
     while (!faces && t < QUICK_SHAKE_DURATION + SETTLE_TIMEOUT + 1) {
       world.step(DT);
       t += DT;
-      if (t >= 3.0 && !stillRollingAt3s) stillRollingAt3s = (world.phase as string) !== 'settled';
+      if (t >= 5.0 && !stillRollingAt5s) stillRollingAt5s = (world.phase as string) !== 'settled';
     }
     assert.ok(faces, `round ${round} never settled`);
-    assert.ok(stillRollingAt3s, `round ${round} stopped too early`);
-    assert.ok(t >= 4.0, `round ${round} settled too fast (${t.toFixed(2)} s)`);
+    assert.ok(stillRollingAt5s, `round ${round} stopped too early`);
+    assert.ok(t >= 6.0, `round ${round} settled too fast (${t.toFixed(2)} s)`);
     assert.ok(t <= QUICK_SHAKE_DURATION + SETTLE_TIMEOUT + 0.6, `round ${round} took ${t.toFixed(2)} s`);
     assertFlatAndConsistent(world, faces!);
   }
