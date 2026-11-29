@@ -233,14 +233,14 @@ export class CasinoAudioEngine {
     if (!ctx) return;
     void this.ensureDecoded(ctx);
     const t = when ?? ctx.currentTime;
-    if (impactSpeed < 2.8) return;
+    if (impactSpeed < 1.8) return;
     if (t - this.lastClackTime < 0.012) return;
     if (this.activeVoices >= MAX_VOICES) return;
     const buf = this.pick(DICE_HIT_KEYS);
     if (!buf) return;
     this.lastClackTime = t;
-    const g = Math.min(0.6, Math.max(0.06, (impactSpeed - 2.8) / 25));
-    const rate = 0.88 + Math.min(0.18, impactSpeed / 140) + Math.random() * 0.12;
+    const g = Math.min(0.6, Math.max(0.06, (impactSpeed - 1.8) / 16));
+    const rate = 0.88 + Math.min(0.18, impactSpeed / 90) + Math.random() * 0.12;
     this.playOneShot(ctx, buf, g, rate, undefined, t);
   }
 
@@ -250,14 +250,14 @@ export class CasinoAudioEngine {
     if (!ctx) return;
     void this.ensureDecoded(ctx);
     const t = when ?? ctx.currentTime;
-    if (impactSpeed < 6.5) return;
+    if (impactSpeed < 4.2) return;
     if (t - this.lastPlateTime < 0.012) return;
     if (this.activeVoices >= MAX_VOICES) return;
     const buf = this.pick(PLATE_THUD_KEYS);
     if (!buf) return;
     this.lastPlateTime = t;
-    const g = Math.min(0.55, Math.max(0.05, (impactSpeed - 6.5) / 28));
-    const rate = 0.86 + Math.min(0.2, impactSpeed / 120) + Math.random() * 0.12;
+    const g = Math.min(0.55, Math.max(0.05, (impactSpeed - 4.2) / 18));
+    const rate = 0.86 + Math.min(0.2, impactSpeed / 80) + Math.random() * 0.12;
     this.playOneShot(ctx, buf, g, rate, { type: 'lowpass', frequency: 4200 }, t);
   }
 
@@ -269,16 +269,16 @@ export class CasinoAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.master) return;
     const t = when ?? ctx.currentTime;
-    if (impactSpeed < 12) return;
+    if (impactSpeed < 8) return;
     if (t - this.lastGlassTime < 0.012) return;
     if (this.activeVoices >= MAX_VOICES) return;
     this.lastGlassTime = t;
     this.activeVoices += 1;
 
     // 7 → ~0.015, 20 → ~0.046, hard hits capped at 0.07.
-    const g = Math.min(0.07, Math.max(0.01, (impactSpeed - 12) / 320));
+    const g = Math.min(0.07, Math.max(0.01, (impactSpeed - 8) / 200));
     const j = 0.94 + Math.random() * 0.1;
-    const base = 2100 - Math.min(350, impactSpeed * 6);
+    const base = 2100 - Math.min(350, impactSpeed * 9);
     const osc = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
     const g2 = ctx.createGain();

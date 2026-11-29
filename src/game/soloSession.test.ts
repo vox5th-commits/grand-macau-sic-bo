@@ -45,7 +45,7 @@ test('solo: welcome gives one seated player with the starting bankroll', () => {
   }
 });
 
-test('solo: full round plays locally, pays out per sicboRules, reads the flat face, and persists balance', async () => {
+test('solo: full round plays locally, pays out per sicboRules, reads the flat face, and persists balance', { timeout: 20_000 }, async () => {
   const store = memoryStore();
   const msgs: ServerMessage[] = [];
   const s = new SoloSession((m) => msgs.push(m), store);

@@ -169,5 +169,5 @@ test('SicBoPhysicsWorld continuous hold-to-shake runs until released then settle
   }
   assert.equal(sim.phase as string, 'settled');
   assert.ok(settledRoll !== null);
-  assert.ok(settledAt >= 1.0, `settled too fast after release (${settledAt} s)`);
+  assert.ok(settledAt >= 2.2, `settled too fast after release (${settledAt} s)`);
 });
