@@ -8,10 +8,20 @@ export const DIE_HALF = DIE_SIZE / 2;
 export const DIE_CORNER_RADIUS = 0.0375;
 export const DOME_INNER_RADIUS = 2.02;
 export const DOME_CYL_HEIGHT = 1.38;
-/** Safety timeout after the motor stops, so a ~6–7 s quick roll can rest naturally. */
+/**
+ * Length scale: DIE_SIZE 0.65 world units is a 16 mm casino die,
+ * so 1 metre = 0.65 / 0.016 = 40.625 world units.
+ * Earth gravity is then 9.81 × 40.625 ≈ 398.5 world units / s² (was -32, ~12.5× too weak,
+ * which made the dice look slow and floaty).
+ */
+export const DIE_SIZE_METERS = 0.016;
+export const WORLD_UNITS_PER_METER = DIE_SIZE / DIE_SIZE_METERS;
+export const GRAVITY = -9.81 * WORLD_UNITS_PER_METER;
+
+/** Safety timeout after the motor stops. */
 export const SETTLE_TIMEOUT = 10;
-/** Motor-on time for '바로 굴리기', including a short end fade. Press→settle targets a median of ~6–7 s. */
-export const QUICK_SHAKE_DURATION = 4.7;
+/** Motor-on time for '바로 굴리기', including a short end fade. Press→settle targets ~5–8 s. */
+export const QUICK_SHAKE_DURATION = 5.2;
 /** How long the plate vibration eases off at the end of a shake (hold release or quick roll). */
 export const MOTOR_FADE_DURATION = 0.45;
 /** Starting triangle: centres more than one rotated footprint apart, inside the wall. */
@@ -36,11 +46,14 @@ export interface CollisionEvent {
   other?: number;
 }
 
-/** Minimum impact (along the normal) before a contact is emitted as an audible event. */
+/**
+ * Minimum impact (along the normal) before a contact is emitted as an audible event.
+ * Thresholds scale with world velocities under realistic gravity (~3.5× the old -32 unit field).
+ */
 export const COLLISION_IMPACT_THRESHOLD: Record<CollisionKind, number> = {
-  'die-die': 0.7,
-  'die-plate': 0.85,
-  'die-glass': 2.0,
+  'die-die': 3.0,
+  'die-plate': 7.0,
+  'die-glass': 14.0,
 };
 
 /** Per-die, per-kind cooldown so a single bounce is not sampled every substep. */
@@ -226,16 +239,25 @@ export class SicBoPhysicsWorld {
   };
   private readonly plateContact: CANNON.ContactMaterial;
   private readonly diceContact: CANNON.ContactMaterial;
-  /** Felt-pad bounce, raised 50% from 0.28 so dice hop consistently without a final slam. */
+  /**
+   * Felt-pad restitution: ~0.28 is a typical wool-felt layout, raised 50% to 0.42
+   * (user request: bounce consistently, no final slam).
+   */
   private static readonly PLATE_RESTITUTION = 0.42;
-  private static readonly DICE_RESTITUTION = 0.32;
-  private static readonly NORMAL_LIN_DAMP = 0.06;
-  private static readonly NORMAL_ANG_DAMP = 0.08;
-  /** Slightly higher damping once the motor has faded, so 0.42 pad bounce still comes to rest. */
-  private static readonly SETTLE_LIN_DAMP = 0.14;
-  private static readonly SETTLE_ANG_DAMP = 0.18;
-  /** Analytical floor containment matches the plate contact restitution. */
-  private static readonly FLOOR_BOUNCE = 0.42;
+  /** Cellulose-acetate casino dice clacking against each other. */
+  private static readonly DICE_RESTITUTION = 0.40;
+  private static readonly PLATE_FRICTION = 0.7;
+  private static readonly DICE_FRICTION = 0.28;
+  /** Almost no air drag at this scale; friction and inelastic hits do the stopping. */
+  private static readonly NORMAL_LIN_DAMP = 0.012;
+  private static readonly NORMAL_ANG_DAMP = 0.02;
+  private static readonly SETTLE_LIN_DAMP = 0.02;
+  private static readonly SETTLE_ANG_DAMP = 0.03;
+  // Floor containment is positional only (cannon-es already applies felt restitution).
+  /** Clamp so a rare solver spike cannot tunnel the 0.65 die in one substep. */
+  private static readonly MAX_LINEAR_SPEED = 90;
+  private static readonly MAX_ANGULAR_SPEED = 80;
+  private static readonly SUBSTEPS = 12;
 
   private readonly dieMass = 1.0;
   private readonly invMass = 1.0;
@@ -246,19 +268,20 @@ export class SicBoPhysicsWorld {
     this.callbacks = callbacks;
 
     this.world = new CANNON.World({
-      gravity: new CANNON.Vec3(0, -32, 0),
+      gravity: new CANNON.Vec3(0, GRAVITY, 0),
     });
     this.world.broadphase = new CANNON.SAPBroadphase(this.world);
     const solver = new CANNON.GSSolver();
-    solver.iterations = 20;
+    solver.iterations = 24;
     solver.tolerance = 0.0005;
     this.world.solver = solver;
+    this.world.allowSleep = false;
 
     const diceMat = new CANNON.Material('dice');
     const plateMat = new CANNON.Material('plate');
 
     this.diceContact = new CANNON.ContactMaterial(diceMat, diceMat, {
-      friction: 0.28,
+      friction: SicBoPhysicsWorld.DICE_FRICTION,
       restitution: SicBoPhysicsWorld.DICE_RESTITUTION,
       contactEquationStiffness: 1e7,
       contactEquationRelaxation: 3,
@@ -266,7 +289,7 @@ export class SicBoPhysicsWorld {
     this.world.addContactMaterial(this.diceContact);
 
     this.plateContact = new CANNON.ContactMaterial(diceMat, plateMat, {
-      friction: 0.7,
+      friction: SicBoPhysicsWorld.PLATE_FRICTION,
       restitution: SicBoPhysicsWorld.PLATE_RESTITUTION,
       contactEquationStiffness: 1e7,
       contactEquationRelaxation: 3,
@@ -374,21 +397,21 @@ export class SicBoPhysicsWorld {
     this.setDiceDamping(SicBoPhysicsWorld.NORMAL_LIN_DAMP, SicBoPhysicsWorld.NORMAL_ANG_DAMP);
     this.phase = 'shaking';
 
-    // Calm, authentic casino electromagnetic launch (vy 3..5)
+    // Launch at realistic hop height (~0.5–1 die) under Earth-scaled gravity.
     for (let i = 0; i < this.diceBodies.length; i++) {
       const b = this.diceBodies[i];
       b.wakeUp();
       const angle = (i / 3) * Math.PI * 2 + Math.random() * 1.1;
-      const speed = 1.3 + Math.random() * 1.5;
+      const speed = 6 + Math.random() * 5;
       b.velocity.set(
         Math.cos(angle) * speed,
-        2.8 + Math.random() * 1.6,
+        12 + Math.random() * 6,
         Math.sin(angle) * speed,
       );
       b.angularVelocity.set(
-        (Math.random() - 0.5) * 14,
-        (Math.random() - 0.5) * 14,
-        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 40,
+        (Math.random() - 0.5) * 36,
+        (Math.random() - 0.5) * 40,
       );
     }
   }
@@ -449,7 +472,7 @@ export class SicBoPhysicsWorld {
       return;
     }
 
-    const substeps = 6;
+    const substeps = SicBoPhysicsWorld.SUBSTEPS;
     const subDt = dt / substeps;
 
     for (let s = 0; s < substeps; s++) {
@@ -467,10 +490,10 @@ export class SicBoPhysicsWorld {
       this.updateRestRates(dt);
       const allSlow = this.diceBodies.every(
         (b, i) =>
-          this.restLinRate[i] < 0.08 &&
-          this.restAngRate[i] < 0.18 &&
-          b.velocity.length() < 0.30 &&
-          b.angularVelocity.length() < 0.8,
+          this.restLinRate[i] < 0.15 &&
+          this.restAngRate[i] < 0.30 &&
+          b.velocity.length() < 0.50 &&
+          b.angularVelocity.length() < 1.2,
       );
       const allFlat = this.diceBodies.every((b) => readDiceTopFace(b.quaternion).isFlat);
 
@@ -485,18 +508,18 @@ export class SicBoPhysicsWorld {
         this.restStableTime = 0;
         for (const b of this.diceBodies) {
           if (!readDiceTopFace(b.quaternion).isFlat || b.position.y > DIE_HALF + 0.15) {
-            b.velocity.x += (Math.random() - 0.5) * 1.8;
-            b.velocity.y += 1.6;
-            b.velocity.z += (Math.random() - 0.5) * 1.8;
-            b.angularVelocity.x += (Math.random() - 0.5) * 6;
-            b.angularVelocity.z += (Math.random() - 0.5) * 6;
+            b.velocity.x += (Math.random() - 0.5) * 6;
+            b.velocity.y += 10;
+            b.velocity.z += (Math.random() - 0.5) * 6;
+            b.angularVelocity.x += (Math.random() - 0.5) * 18;
+            b.angularVelocity.z += (Math.random() - 0.5) * 18;
           }
         }
       } else if (
         this.settleElapsed > 3.2 &&
         allFlat &&
         this.diceBodies.every(
-          (b) => b.position.y < DIE_HALF + 0.12 && b.velocity.length() < 0.35 && b.angularVelocity.length() < 0.9,
+          (b) => b.position.y < DIE_HALF + 0.12 && b.velocity.length() < 0.55 && b.angularVelocity.length() < 1.4,
         )
       ) {
         // Residual pad jitter from the higher restitution: snap once they are clearly down and flat.
@@ -558,11 +581,13 @@ export class SicBoPhysicsWorld {
       const prevPlateX = this.plateX;
       const prevPlateY = this.plateY;
       const prevPlateZ = this.plateZ;
-      this.plateX = rampDown * 0.022 * Math.sin(t * 42 + 0.4);
-      this.plateZ = rampDown * 0.022 * Math.cos(t * 36 + 1.1);
+      // ~1.2–1.7 mm shaker stroke at 11–18 Hz. Larger kinematic travel buries the
+      // plate in the dice and the contact solver launches them into the lid.
+      this.plateX = rampDown * 0.025 * Math.sin(t * 42 + 0.4);
+      this.plateZ = rampDown * 0.025 * Math.cos(t * 36 + 1.1);
       this.plateY =
         rampDown *
-        (0.052 * Math.sin(t * 70) + 0.024 * Math.sin(t * 112 + 0.7));
+        (0.05 * Math.sin(t * 70) + 0.02 * Math.sin(t * 112 + 0.7));
 
       const plateVx = (this.plateX - prevPlateX) / subDt;
       const plateVy = (this.plateY - prevPlateY) / subDt;
@@ -571,22 +596,22 @@ export class SicBoPhysicsWorld {
       this.plateBody.position.set(this.plateX, this.plateY - 0.25, this.plateZ);
       this.plateBody.velocity.set(plateVx, plateVy, plateVz);
 
-      // Gentle swirling/pneumatic shaker bursts (8-12) without forced spin replenishment
+      // Plate-near bursts, scaled with gravity so the motor still lifts against ~398 unit g.
       for (let i = 0; i < this.diceBodies.length; i++) {
         const b = this.diceBodies[i];
-        if (b.position.y < 0.75 && rampDown > 0.15) {
+        if (b.position.y < DIE_HALF + 0.28 && rampDown > 0.15) {
           const rx = b.position.x;
           const rz = b.position.z;
           const radialDist = Math.hypot(rx, rz) || 0.01;
           const tx = -rz / radialDist;
           const tz = rx / radialDist;
 
-          const burst = (6.8 + 3.2 * Math.abs(Math.sin(t * 17 + i * 2.1))) * rampDown;
+          const burst = (80 + 35 * Math.abs(Math.sin(t * 17 + i * 2.1))) * rampDown;
           b.applyForce(
             new CANNON.Vec3(
-              (tx * 6.0 - rx * 3.0 + (Math.random() - 0.5) * 4.0) * rampDown,
+              (tx * 55 - rx * 28 + (Math.random() - 0.5) * 36) * rampDown,
               burst,
-              (tz * 6.0 - rz * 3.0 + (Math.random() - 0.5) * 4.0) * rampDown,
+              (tz * 55 - rz * 28 + (Math.random() - 0.5) * 36) * rampDown,
             ),
             new CANNON.Vec3(
               b.position.x + (Math.random() - 0.5) * DIE_HALF * 0.5,
@@ -628,6 +653,18 @@ export class SicBoPhysicsWorld {
     // Enforce exact analytical concave glass dome & floor safety containment
     for (let i = 0; i < this.diceBodies.length; i++) {
       this.constrainDieInsideDome(this.diceBodies[i], i);
+      this.clampBodySpeed(this.diceBodies[i]);
+    }
+  }
+
+  private clampBodySpeed(body: CANNON.Body): void {
+    const v = body.velocity.length();
+    if (v > SicBoPhysicsWorld.MAX_LINEAR_SPEED) {
+      body.velocity.scale(SicBoPhysicsWorld.MAX_LINEAR_SPEED / v, body.velocity);
+    }
+    const w = body.angularVelocity.length();
+    if (w > SicBoPhysicsWorld.MAX_ANGULAR_SPEED) {
+      body.angularVelocity.scale(SicBoPhysicsWorld.MAX_ANGULAR_SPEED / w, body.angularVelocity);
     }
   }
 
@@ -639,6 +676,15 @@ export class SicBoPhysicsWorld {
 
     const eGlass = this.phase === 'shaking' ? 0.35 : 0.25;
     const muGlass = 0.24;
+
+    let bestPen = 0;
+    let bestNx = 0;
+    let bestNy = 0;
+    let bestNz = 0;
+    let bestRx = 0;
+    let bestRy = 0;
+    let bestRz = 0;
+    let bestVn = 0;
 
     for (let c = 0; c < LOCAL_CORNERS.length; c++) {
       const [lx, ly, lz] = LOCAL_CORNERS[c];
@@ -659,17 +705,14 @@ export class SicBoPhysicsWorld {
       const wy = pos.y + ry;
       const wz = pos.z + rz;
 
-      // 1. Floor anti-tunnel safety below kinematic plate
+      // Floor anti-tunnel only. Felt bounce is handled by the cannon-es plate contact
+      // so we do not add a second restitution impulse here (that launched dice into the lid).
       const minCornerY = this.plateY + DIE_CORNER_RADIUS;
       if (wy < minCornerY) {
-        const pen = minCornerY - wy;
-        pos.y += pen;
-        if (vel.y < 0) {
-          vel.y = -vel.y * SicBoPhysicsWorld.FLOOR_BOUNCE;
-        }
+        pos.y += minCornerY - wy;
+        if (vel.y < 0) vel.y = 0;
       }
 
-      // 2. Concave glass cylinder + hemispherical dome wall
       let pen = 0;
       let nx = 0;
       let ny = 0;
@@ -681,7 +724,6 @@ export class SicBoPhysicsWorld {
         if (rHoriz > maxR && rHoriz > 1e-5) {
           pen = rHoriz - maxR;
           nx = -wx / rHoriz;
-          ny = 0;
           nz = -wz / rHoriz;
         }
       } else {
@@ -704,56 +746,77 @@ export class SicBoPhysicsWorld {
         const vcx = vel.x + (ang.y * rz - ang.z * ry);
         const vcy = vel.y + (ang.z * rx - ang.x * rz);
         const vcz = vel.z + (ang.x * ry - ang.y * rx);
-
         const vn = vcx * nx + vcy * ny + vcz * nz;
-        if (vn < 0) {
-          const rcnX = ry * nz - rz * ny;
-          const rcnY = rz * nx - rx * nz;
-          const rcnZ = rx * ny - ry * nx;
-
-          const effInvMass =
-            this.invMass + this.invInertia * (rcnX * rcnX + rcnY * rcnY + rcnZ * rcnZ);
-          const jn = (-(1 + eGlass) * vn) / effInvMass;
-
-          const jnx = jn * nx;
-          const jny = jn * ny;
-          const jnz = jn * nz;
-
-          vel.x += jnx * this.invMass;
-          vel.y += jny * this.invMass;
-          vel.z += jnz * this.invMass;
-
-          ang.x += (ry * jnz - rz * jny) * this.invInertia;
-          ang.y += (rz * jnx - rx * jnz) * this.invInertia;
-          ang.z += (rx * jny - ry * jnx) * this.invInertia;
-
-          const vtx = vcx - vn * nx;
-          const vty = vcy - vn * ny;
-          const vtz = vcz - vn * nz;
-          const vtLen = Math.hypot(vtx, vty, vtz);
-          if (vtLen > 1e-4) {
-            const tx = -vtx / vtLen;
-            const ty = -vty / vtLen;
-            const tz = -vtz / vtLen;
-            const jt = Math.min(vtLen * this.dieMass * 0.45, muGlass * jn);
-
-            const jtx = jt * tx;
-            const jty = jt * ty;
-            const jtz = jt * tz;
-
-            vel.x += jtx * this.invMass;
-            vel.y += jty * this.invMass;
-            vel.z += jtz * this.invMass;
-
-            ang.x += (ry * jtz - rz * jty) * this.invInertia;
-            ang.y += (rz * jtx - rx * jtz) * this.invInertia;
-            ang.z += (rx * jty - ry * jtx) * this.invInertia;
-          }
-
-          if (this.tryEmitCollision('die-glass', dieIndex, -vn)) {
-            this.callbacks.onDiceHitGlass?.(-vn);
-          }
+        if (pen > bestPen) {
+          bestPen = pen;
+          bestNx = nx;
+          bestNy = ny;
+          bestNz = nz;
+          bestRx = rx;
+          bestRy = ry;
+          bestRz = rz;
+          bestVn = vn;
         }
+      }
+    }
+
+    // One glass impulse per die per substep (deepest corner) so 8 corners cannot stack energy.
+    if (bestPen > 0 && bestVn < 0) {
+      const nx = bestNx;
+      const ny = bestNy;
+      const nz = bestNz;
+      const rx = bestRx;
+      const ry = bestRy;
+      const rz = bestRz;
+      const vn = bestVn;
+
+      const rcnX = ry * nz - rz * ny;
+      const rcnY = rz * nx - rx * nz;
+      const rcnZ = rx * ny - ry * nx;
+
+      const effInvMass = this.invMass + this.invInertia * (rcnX * rcnX + rcnY * rcnY + rcnZ * rcnZ);
+      const jn = (-(1 + eGlass) * vn) / effInvMass;
+
+      const jnx = jn * nx;
+      const jny = jn * ny;
+      const jnz = jn * nz;
+
+      vel.x += jnx * this.invMass;
+      vel.y += jny * this.invMass;
+      vel.z += jnz * this.invMass;
+
+      ang.x += (ry * jnz - rz * jny) * this.invInertia;
+      ang.y += (rz * jnx - rx * jnz) * this.invInertia;
+      ang.z += (rx * jny - ry * jnx) * this.invInertia;
+
+      const vcx = vel.x + (ang.y * rz - ang.z * ry);
+      const vcy = vel.y + (ang.z * rx - ang.x * rz);
+      const vcz = vel.z + (ang.x * ry - ang.y * rx);
+      const vtx = vcx - vn * nx;
+      const vty = vcy - vn * ny;
+      const vtz = vcz - vn * nz;
+      const vtLen = Math.hypot(vtx, vty, vtz);
+      if (vtLen > 1e-4) {
+        const tx = -vtx / vtLen;
+        const ty = -vty / vtLen;
+        const tz = -vtz / vtLen;
+        const jt = Math.min(vtLen * this.dieMass * 0.45, muGlass * jn);
+
+        const jtx = jt * tx;
+        const jty = jt * ty;
+        const jtz = jt * tz;
+
+        vel.x += jtx * this.invMass;
+        vel.y += jty * this.invMass;
+        vel.z += jtz * this.invMass;
+
+        ang.x += (ry * jtz - rz * jty) * this.invInertia;
+        ang.y += (rz * jtx - rx * jtz) * this.invInertia;
+        ang.z += (rx * jty - ry * jtx) * this.invInertia;
+      }
+
+      if (this.tryEmitCollision('die-glass', dieIndex, -vn)) {
+        this.callbacks.onDiceHitGlass?.(-vn);
       }
     }
   }

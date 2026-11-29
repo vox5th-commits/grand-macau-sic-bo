@@ -233,14 +233,14 @@ export class CasinoAudioEngine {
     if (!ctx) return;
     void this.ensureDecoded(ctx);
     const t = when ?? ctx.currentTime;
-    if (impactSpeed < 0.55) return;
+    if (impactSpeed < 2.8) return;
     if (t - this.lastClackTime < 0.012) return;
     if (this.activeVoices >= MAX_VOICES) return;
     const buf = this.pick(DICE_HIT_KEYS);
     if (!buf) return;
     this.lastClackTime = t;
-    const g = Math.min(0.6, Math.max(0.06, (impactSpeed - 0.4) / 7));
-    const rate = 0.88 + Math.min(0.18, impactSpeed / 40) + Math.random() * 0.12;
+    const g = Math.min(0.6, Math.max(0.06, (impactSpeed - 2.8) / 25));
+    const rate = 0.88 + Math.min(0.18, impactSpeed / 140) + Math.random() * 0.12;
     this.playOneShot(ctx, buf, g, rate, undefined, t);
   }
 
@@ -250,14 +250,14 @@ export class CasinoAudioEngine {
     if (!ctx) return;
     void this.ensureDecoded(ctx);
     const t = when ?? ctx.currentTime;
-    if (impactSpeed < 0.65) return;
+    if (impactSpeed < 6.5) return;
     if (t - this.lastPlateTime < 0.012) return;
     if (this.activeVoices >= MAX_VOICES) return;
     const buf = this.pick(PLATE_THUD_KEYS);
     if (!buf) return;
     this.lastPlateTime = t;
-    const g = Math.min(0.55, Math.max(0.05, (impactSpeed - 0.5) / 8));
-    const rate = 0.86 + Math.min(0.2, impactSpeed / 35) + Math.random() * 0.12;
+    const g = Math.min(0.55, Math.max(0.05, (impactSpeed - 6.5) / 28));
+    const rate = 0.86 + Math.min(0.2, impactSpeed / 120) + Math.random() * 0.12;
     this.playOneShot(ctx, buf, g, rate, { type: 'lowpass', frequency: 4200 }, t);
   }
 
@@ -269,16 +269,16 @@ export class CasinoAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.master) return;
     const t = when ?? ctx.currentTime;
-    if (impactSpeed < 1.6) return;
+    if (impactSpeed < 12) return;
     if (t - this.lastGlassTime < 0.012) return;
     if (this.activeVoices >= MAX_VOICES) return;
     this.lastGlassTime = t;
     this.activeVoices += 1;
 
-    // 2.0 → ~0.014, 5 → ~0.038, hard slam capped at 0.07 — much softer than the old 0.16 ping.
-    const g = Math.min(0.07, Math.max(0.01, (impactSpeed - 1.6) / 90));
+    // 7 → ~0.015, 20 → ~0.046, hard hits capped at 0.07.
+    const g = Math.min(0.07, Math.max(0.01, (impactSpeed - 12) / 320));
     const j = 0.94 + Math.random() * 0.1;
-    const base = 2100 - Math.min(350, impactSpeed * 22);
+    const base = 2100 - Math.min(350, impactSpeed * 6);
     const osc = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
     const g2 = ctx.createGain();
